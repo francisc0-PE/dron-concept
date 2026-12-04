@@ -1,8 +1,32 @@
-# Demo: Visión por Computadora y Análisis de Video/Audio en Tiempo Real
+# VIGIA AI — Demo de vigilancia autónoma con IA local
+
+Prueba de concepto del sistema de percepción para **vigilancia con IA que se ejecuta 100% en local (edge)**: sin nube, sin conexión y con latencia de milisegundos.
 
 Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **YOLOv8s** y **OpenCV** para detectar **posibles situaciones de violencia**, mientras **YAMNet** escucha el micrófono para saber si estás **hablando**.
 
-La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)**. Si no hay GPU, el programa se detiene con un aviso en vez de ir lento en CPU.
+La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)** a **1280×720 y 30 FPS estables**. Si no hay GPU, el programa se detiene con un aviso en vez de ir lento en CPU.
+
+## Rendimiento medido
+
+Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking + armas + HUD + YAMNet). Medido en una RTX 3060 de 12 GB con Ryzen 5:
+
+| Métrica | Antes de optimizar | Ahora |
+|---------|-------------------|-------|
+| FPS | 25 (y ~1 FPS con YAMNet cargando) | **30,0** (300 de 300 fotogramas) |
+| Inferencia por fotograma | 26 ms | **~11 ms** |
+| VRAM usada por la demo | — | **~0,1 GB** (cabe de sobra en 6 GB) |
+| Dibujo del HUD | — | ~2,6 ms |
+
+### Cómo se consigue (arquitectura de tiempo real)
+
+1. **Captura en un hilo propio** (`captura.py`): la cámara se lee a 720p/30 FPS en MJPG sin esperar a la IA, y la IA siempre procesa el fotograma más reciente, sin cola ni lag acumulado.
+2. **CUDA Graphs** (`acelerador.py`): con una imagen por fotograma, PyTorch está limitado por la CPU, porque lanza cientos de kernels pequeños y la GPU espera (~14 ms frente a ~2,5 ms de cómputo real). La red se graba una vez como grafo CUDA y se reproduce en una sola llamada: el detector baja de 11,8 a 4,4 ms. Sin dependencias extra; los resultados son idénticos.
+3. **FP16** en la GPU y `cudnn.benchmark` para el tamaño fijo de 720p.
+4. **ByteTrack** en vez de BoT-SORT: con la cámara fija, la compensación de movimiento por flujo óptico solo costaba ~4 ms por fotograma.
+5. **Detector de armas cada 2 fotogramas** (`DET_CADA`): la pose va a 30 FPS y las armas a 15 FPS, que para objetos sobra.
+6. **Calentamiento** de los modelos y espera a YAMNet antes de abrir la ventana: no hay tirones al arrancar.
+7. **YAMNet limitado a 2 hilos de CPU** para que no le robe tiempo al bucle de video.
+8. **FPS medidos por segundo completo**, no por fotograma, para que el número del HUD sea estable.
 
 ## Qué hace
 
@@ -12,7 +36,8 @@ La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)**. Si no hay GPU,
 | Objetos peligrosos | `yolov8s.pt` (COCO) | GPU (FP16) | Detecta `knife` (cuchillo), `baseball bat` (bate) y `scissors` (tijeras) |
 | Detección de violencia | Heurística `ViolenceAnalyzer` | — (reglas ligeras) | Combina las señales de abajo y emite una alerta |
 | Detección de voz | **YAMNet** (Google, descargado de Kaggle Models con `kagglehub`) | CPU, en un hilo aparte* | Clasifica el audio del micrófono (521 clases) y dice si hablas |
-| HUD | OpenCV (`hud.py`) | — | Interfaz limpia: paneles translúcidos, esqueleto, barra de sonido, GPU y FPS |
+| HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio y registro de eventos |
+| Evidencia | OpenCV | Hilo aparte | Guarda una captura en `alertas/` al inicio de cada alerta |
 
 \* TensorFlow no tiene soporte de GPU en Windows nativo. YAMNet es diminuto (~3 MB), así que en CPU no se nota y deja la GPU entera para YOLOv8s.
 
@@ -29,8 +54,11 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 
 | Zona | Qué muestra |
 |------|-------------|
-| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: POSIBLE VIOLENCIA** con los motivos debajo. En alerta, toda la imagen se enmarca en rojo |
-| Arriba derecha | GPU, FPS y número de personas |
+| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: POSIBLE VIOLENCIA** con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
+| Arriba centro | **VIGIA AI**, modo **EDGE · 100% LOCAL**, reloj y punto REC parpadeante |
+| Arriba derecha | Telemetría: **FPS**, GPU, latencia de inferencia, VRAM, resolución y número de personas |
+| Centro | Retícula fina, estilo cámara de vigilancia |
+| Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas y alertas |
 | Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en rojo si acaba de golpear |
 | Armas | Esquinas rojas con el nombre del objeto |
 | Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina |
@@ -53,12 +81,14 @@ Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las
 
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
-├── demo_violencia.py    # video: YOLOv8s pose + objetos en GPU y heurística de violencia
-├── hud.py               # interfaz sobre el video (paneles, esqueleto, barra de sonido)
+├── demo_violencia.py    # bucle de tiempo real: YOLOv8s pose + armas en GPU, heurística, registro
+├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
+├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
+├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, registro)
 ├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet en un hilo
 └── test_analizador.py   # pruebas (heurística, HUD, barra de sonido, voz) sin cámara ni modelos
 requirements.txt     # dependencias (PyTorch con CUDA 12.6, TensorFlow, kagglehub, sounddevice)
-.gitignore           # excluye .venv, pesos .pt, videos, cachés
+.gitignore           # excluye .venv, pesos .pt, videos, cachés y alertas/
 ```
 
 ## Requisitos
@@ -112,17 +142,20 @@ Ejecútalo desde **Windows Terminal / PowerShell normal** (ver "Problemas comune
 | `--umbral-voz` | `0.3` | Probabilidad mínima para considerar que hablas |
 | `--test` | — | Ejecuta las pruebas y sale |
 
-Salir: tecla **q** o **ESC**.
+Teclas: **f** pantalla completa · **q** o **ESC** salir (o cerrar la ventana).
+
+Cada alerta guarda una captura con el HUD en `alertas/alerta_AAAAMMDD_HHMMSS.jpg`, como registro de evidencias.
 
 En la laptop: **enchúfala a la corriente** y elige el modo de rendimiento máximo; en batería Windows limita la GPU.
 
 ### Cómo hacer la demo delante de los inversores
 
-1. `.\.venv\Scripts\python main.py`: apareces con tu esqueleto y **SISTEMA NORMAL** arriba a la izquierda; arriba a la derecha, la GPU y los FPS.
+1. `.\.venv\Scripts\python main.py` y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~11 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
 2. Habla bajo y luego fuerte: la barra de sonido sube de verde a amarillo/rojo y aparece **HABLANDO xx%**. Calla: muestra `Silence`.
 3. Lanza unos puñetazos rápidos al aire: tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: POSIBLE VIOLENCIA — golpe rapido**.
 4. Muestra unas tijeras o un cuchillo de cocina: caja roja y **"arma: scissors" / "arma: knife"**.
-5. Para una escena de dos personas, usa un video: `--source pelea.mp4`.
+5. Enseña el **REGISTRO** (abajo derecha) y la carpeta `alertas/` con las capturas de evidencia.
+6. Para una escena de dos personas, usa un video: `--source pelea.mp4`.
 
 ## Problemas comunes
 

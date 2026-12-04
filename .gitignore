@@ -37,3 +37,6 @@ Thumbs.db
 
 # Configuracion local de Claude Code
 .claude/settings.local.json
+
+# Capturas de evidencia de las alertas
+alertas/

@@ -63,6 +63,9 @@ class DetectorVoz:
             import sounddevice as sd
             import tensorflow as tf
 
+            # YAMNet es diminuto: 2 hilos bastan y asi no le roba CPU al bucle de video (30 FPS estables).
+            tf.config.threading.set_intra_op_parallelism_threads(2)
+            tf.config.threading.set_inter_op_parallelism_threads(1)
             modelo = tf.saved_model.load(kagglehub.model_download(YAMNET_KAGGLE))  # se cachea la 1a vez
             with tf.io.gfile.GFile(modelo.class_map_path().numpy().decode()) as f:
                 nombres = [r["display_name"] for r in csv.DictReader(f)]

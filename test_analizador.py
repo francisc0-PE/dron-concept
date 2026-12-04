@@ -72,7 +72,18 @@ class VozFalsa:
 
 
 img = np.zeros((480, 640, 3), np.uint8)
-dibujar_hud(img, True, ["golpe rapido"], 29.5, 1, "GPU NVIDIA GeForce RTX 3060", VozFalsa())
+tel = {"gpu": "NVIDIA GeForce RTX 3060", "fps": 30.0, "inf_ms": 14.0, "vram": "0.4 / 12 GB",
+       "res": "1280x720", "personas": 1, "amenaza": 0.6}
+eventos = [("22:31:05", "ALERTA  golpe rapido", True), ("22:30:58", "Persona detectada  ID 1", False)]
+dibujar_hud(img, True, ["golpe rapido"], tel, VozFalsa(), eventos)
 assert img.any()
+dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel)  # sin voz ni eventos
+
+# Nivel de amenaza: 0 sin eventos, sube con eventos y se satura en 1
+a = ViolenceAnalyzer()
+assert a.amenaza() == 0.0
+for i in range(8):
+    a.update(i / FPS, [], ["knife"])
+assert a.amenaza() == 1.0
 
 print("OK: todas las pruebas pasaron")
