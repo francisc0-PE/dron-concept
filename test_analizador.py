@@ -49,23 +49,33 @@ def cara(muneca):
     return pid, box, k
 
 
-def manotazo(desde, hasta, frames=1):
-    """La muneca va de `desde` a `hasta` en `frames` fotogramas. Devuelve (alerta, motivos)."""
+def manotazo(desde, hasta, frames=1, despues=None):
+    """La muneca va de `desde` a `hasta` en `frames` fotogramas y en el siguiente esta en `despues`
+    (por defecto se queda en `hasta`: impacto). Devuelve (alerta, motivos, analizador)."""
     a = ViolenceAnalyzer()
     a.update(0.0, [cara(desde)])
     for i in range(1, frames + 1):
         x = desde[0] + (hasta[0] - desde[0]) * i / frames
         y = desde[1] + (hasta[1] - desde[1]) * i / frames
-        alert, reasons = a.update(i / FPS, [cara((x, y))])
+        a.update(i / FPS, [cara((x, y))])
+    alert, reasons = a.update((frames + 1) / FPS, [cara(despues or hasta)])
     return alert, reasons, a
 
 
-# Golpe en la propia cara: un solo fotograma rapido basta (alerta inmediata) y sube la amenaza
+# Golpe en la propia cara: entra rapido y la mano se queda (impacto) -> alerta inmediata, amenaza al maximo
 alert, reasons, a = manotazo((50, 190), (55, 50))
 assert alert and reasons == ["golpe en la cara"], reasons
-assert a.amenaza() >= 0.5
+assert a.amenaza() == 1.0
 # Llevarse la mano a la cara despacio (rascarse, ajustar las gafas): sin alerta
 assert manotazo((50, 190), (55, 50), frames=30)[0] is False
+# Salto del punto clave: la muneca "aparece" en la cara y al fotograma siguiente vuelve a su sitio
+assert manotazo((50, 190), (55, 50), despues=(50, 190))[0] is False
+# Retirar rapido la mano que ya estaba en la cara: sin alerta
+assert manotazo((55, 50), (50, 190))[0] is False
+# Tras una alerta el contador vuelve a cero: al expirar, un solo movimiento rapido no la reactiva
+_, _, a = manotazo((50, 190), (55, 50))
+assert a.update(5.0, [cara((55, 50))])[0] is False and a.amenaza() == 0.0
+assert a.update(5.0 + 1 / FPS, [cara((200, 190))])[0] is False
 # Movimiento rapido lejos de la cara en un solo fotograma: sin alerta
 assert manotazo((50, 190), (200, 190))[0] is False
 

@@ -38,6 +38,14 @@ def _escala(kpts, height):
     return 0.4 * height
 
 
+def _cerca(munecas, narices, radio):
+    """bool por muneca: punto fiable y a menos de `radio` de alguna nariz."""
+    if not narices:
+        return np.zeros(len(munecas), bool)
+    d = np.linalg.norm(munecas[:, None, :2] - np.array(narices)[None], axis=2).min(axis=1)
+    return (d < radio) & (munecas[:, 2] > KP_CONF)
+
+
 def _touch(a, b):
     """True si dos cajas (x1, y1, x2, y2) se solapan."""
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
@@ -57,17 +65,25 @@ class ViolenceAnalyzer:
         self.hold_s = hold_s
         self.prev = {}  # track_id -> (t, munecas[2, 3])
         self.fast = set()  # ids que golpearon en el ultimo frame (se dibujan en rojo)
+        self.candidatos = set()  # ids cuya mano acaba de entrar rapido en una cara (falta confirmar)
+        self.t = 0.0
         self.alert_until = -1.0
         self.reasons = []
 
     def update(self, t, persons):
         """persons: [(id, caja xyxy, kpts[17, 3])]. Devuelve (alerta, motivos)."""
-        fast, cara = set(), False
+        fast, candidatos, cara = set(), set(), False
         current = {}
         narices = [k[NARIZ, :2] for _, _, k in persons if k[NARIZ, 2] > KP_CONF]
         for pid, box, kpts in persons:
             wr = kpts[list(MUNECAS)]  # list(): una tupla indexaria otra dimension
             current[pid] = (t, wr)
+            height = max(box[3] - box[1], 1.0)  # normaliza: da igual lo cerca que estes de la camara
+            radio = RADIO_CARA * _escala(kpts, height)
+            # Golpe en la cara, paso 2: un fotograma despues la mano SIGUE en la cara (hubo impacto).
+            # Si ya no esta, era un salto del punto clave o la mano paso de largo: se descarta.
+            if pid in self.candidatos and _cerca(wr, narices, 1.5 * radio).any():
+                cara = True
             if pid not in self.prev:
                 continue
             pt, pwr = self.prev[pid]
@@ -75,19 +91,24 @@ class ViolenceAnalyzer:
             ok = (wr[:, 2] > KP_CONF) & (pwr[:, 2] > KP_CONF)
             if not (0 < dt <= MAX_GAP_S) or not ok.any():
                 continue
-            height = max(box[3] - box[1], 1.0)  # normaliza: da igual lo cerca que estes de la camara
             rapidas = ok & (np.linalg.norm(wr[:, :2] - pwr[:, :2], axis=1) / height / dt > self.speed_thr)
             if rapidas.any():
                 fast.add(pid)
-                # Golpe en la cara: la muneca rapida acaba junto a una nariz (la propia o la de otra persona).
-                radio = RADIO_CARA * _escala(kpts, height)
-                cara |= any(np.linalg.norm(wr[rapidas, :2] - n, axis=1).min() < radio for n in narices)
+                # Golpe en la cara, paso 1: la muneca rapida ENTRA en la zona de una nariz (propia o ajena)
+                # viniendo de fuera. Retirar rapido la mano de la cara no cuenta.
+                if (rapidas & _cerca(wr, narices, radio) & ~_cerca(pwr, narices, radio)).any():
+                    candidatos.add(pid)
         self.prev = current
         self.fast = fast
+        self.candidatos = candidatos
+        self.t = t
 
         reasons = []
+        if cara:
+            reasons.append("golpe en la cara")
+        elif fast:
+            reasons.append("golpe rapido")
         if fast:
-            reasons.append("golpe en la cara" if cara else "golpe rapido")
             if any(_touch(a[1], b[1]) for i, a in enumerate(persons) for b in persons[i + 1:]
                    if a[0] in fast or b[0] in fast):
                 reasons.append("contacto entre personas")
@@ -97,10 +118,15 @@ class ViolenceAnalyzer:
         if reasons and sum(self.events) >= self.min_hits:
             self.alert_until = t + self.hold_s
             self.reasons = reasons
+            # Contador a cero tras cada alerta: los eventos que ya la dispararon no se reutilizan, asi
+            # retirar la mano o moverse despues no la vuelve a disparar. Otra alerta exige pruebas nuevas.
+            self.events.clear()
         return t < self.alert_until, self.reasons
 
     def amenaza(self):
-        """Nivel de amenaza 0..1 segun la densidad de eventos recientes (la alerta salta hacia 0.5)."""
+        """Nivel de amenaza 0..1: maximo durante una alerta; si no, segun la densidad de eventos recientes."""
+        if self.t < self.alert_until:
+            return 1.0
         return min(1.0, sum(self.events) / (2 * self.min_hits))
 
 

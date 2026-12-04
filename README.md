@@ -64,10 +64,12 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 ### Señales de violencia
 
 1. **Golpe rápido**: la muñeca se mueve más rápido que un umbral (por defecto 2.5 alturas de cuerpo por segundo). Se normaliza por el tamaño de la persona, así que da igual lo cerca que estés de la cámara.
-2. **Golpe en la cara**: una muñeca rápida que acaba junto a una nariz, la propia o la de otra persona (a menos de ~0,6 anchos de hombros, unos 25 cm). Funciona aunque te golpees tú mismo.
+2. **Golpe en la cara**, en dos pasos para evitar falsos positivos:
+   - **Entrada:** una muñeca rápida *entra* en la zona de una nariz (la propia o la de otra persona, a menos de ~0,6 anchos de hombros, unos 25 cm) viniendo de fuera. Retirar la mano de la cara no cuenta.
+   - **Impacto:** al fotograma siguiente la mano *sigue* en la cara. Si ya no está, era un salto del punto clave o la mano pasó de largo, y se descarta.
 3. **Contacto entre personas**: un golpe rápido mientras las cajas de dos personas se solapan.
 
-La alerta de golpe rápido solo salta con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas). Un **golpe en la cara** salta al momento, porque dura 1–2 fotogramas. La alerta se mantiene 2 segundos y queda anotada en el **REGISTRO** con la hora y el motivo.
+La alerta de golpe rápido solo salta con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas). Un **golpe en la cara** confirmado salta al momento. La alerta se mantiene 2 segundos y queda anotada en el **REGISTRO** con la hora y el motivo. Tras cada alerta el contador interno vuelve a cero: retirar la mano o moverse después no la vuelve a disparar, otra alerta necesita un golpe nuevo.
 
 ### Voz (YAMNet)
 
