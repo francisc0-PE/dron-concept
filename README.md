@@ -115,11 +115,33 @@ En la laptop: **enchúfala a la corriente** y elige el modo de rendimiento máxi
 
 **`No se pudo abrir la fuente de video: 0`** o **`[voz] desactivada ... [MME error 1]`**
 
-Windows aplica a los programas los permisos de cámara/micrófono de la app desde la que se lanzan. Si lo ejecutas desde la terminal integrada de una app de la Microsoft Store (por ejemplo, la app de escritorio de Claude) y esa app tiene la cámara denegada, Python tampoco puede abrirla.
+Casi siempre es un **permiso de Windows**, no un fallo del código. Si instalaste Python desde la **Microsoft Store**, Windows lo trata como una app más y le aplica sus propios permisos de cámara y micrófono. Si están denegados, falla desde cualquier terminal, VS Code incluido. El programa lo detecta y te lo dice en la consola.
 
-1. Ejecútalo desde **Windows Terminal** o **PowerShell** abiertos desde el menú Inicio.
-2. O en *Configuración → Privacidad y seguridad → Cámara / Micrófono* permite el acceso a esa app.
-3. Cierra apps que estén usando la cámara (OBS, Teams, Zoom…). Si tienes varias, prueba `--source 1` y `--mic N` (ver `--listar-mics`).
+Para comprobar si tu Python es el de la Store (si la ruta contiene `WindowsApps\PythonSoftwareFoundation`, lo es):
+
+```powershell
+.\.venv\Scripts\python -c "import sys; print(sys.base_prefix)"
+```
+
+Solución (una sola vez):
+
+1. Abre *Configuración → Privacidad y seguridad → **Cámara***, activa "Permitir que las aplicaciones accedan a la cámara" y en la lista activa **Python 3.x**.
+2. Repite en *Privacidad y seguridad → **Micrófono***.
+3. Vuelve a ejecutar `main.py`.
+
+Atajos para abrir esas páginas:
+
+```powershell
+start ms-settings:privacy-webcam
+```
+
+```powershell
+start ms-settings:privacy-microphone
+```
+
+Alternativa: instala Python desde [python.org](https://www.python.org/downloads/) (no de la Store) y recrea el `.venv`; ese Python usa el permiso general de "aplicaciones de escritorio".
+
+Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras: prueba `--source 1` y `--mic N` (ver `--listar-mics`).
 
 **`No se detecta GPU NVIDIA con CUDA`**: actualiza el driver y comprueba que `pip list` muestra `torch 2.14.1+cu126` (no `+cpu`).
 

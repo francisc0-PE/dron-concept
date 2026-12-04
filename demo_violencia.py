@@ -92,6 +92,18 @@ class ViolenceAnalyzer:
         return t < self.alert_until, self.reasons
 
 
+def aviso_permisos(dispositivo):
+    """Explica por que Windows no deja abrir la camara/microfono. dispositivo: 'Camara' o 'Microfono'."""
+    pagina = "webcam" if dispositivo == "Camara" else "microphone"
+    if "PythonSoftwareFoundation" in sys.base_prefix:
+        # El Python de la Microsoft Store es una app empaquetada: Windows le aplica sus propios permisos.
+        return (f"Tu Python es el de la Microsoft Store y Windows le tiene denegado el acceso a: {dispositivo}.\n"
+                f"Solucion: Configuracion > Privacidad y seguridad > {dispositivo} > activa 'Python 3.x'.\n"
+                f"Atajo:    start ms-settings:privacy-{pagina}")
+    return (f"Revisa Configuracion > Privacidad y seguridad > {dispositivo} (acceso de apps de escritorio)\n"
+            "y cierra otras apps que lo esten usando.")
+
+
 def exigir_gpu():
     """Solo GPU: la demo no corre en CPU. Devuelve el nombre de la GPU NVIDIA."""
     import torch
@@ -150,12 +162,8 @@ def run(source="0", conf=0.45, speed=2.5, voz=None):
     # CAP_DSHOW abre la webcam mucho mas rapido en Windows
     cap = cv2.VideoCapture(src, cv2.CAP_DSHOW) if is_cam and sys.platform == "win32" else cv2.VideoCapture(src)
     if not cap.isOpened():
-        raise SystemExit(
-            f"No se pudo abrir la fuente de video: {source}\n"
-            "- Si lo lanzas desde la terminal de una app (Claude, VS Code de la Store...), Windows le aplica los\n"
-            "  permisos de esa app: ejecutalo desde Windows Terminal / PowerShell normal, o permite la camara a esa\n"
-            "  app en Configuracion > Privacidad y seguridad > Camara.\n"
-            "- Cierra otras apps que usen la camara o prueba --source 1.")
+        extra = aviso_permisos("Camara") + "\nSi tienes varias camaras, prueba --source 1." if is_cam else ""
+        raise SystemExit(f"No se pudo abrir la fuente de video: {source}\n{extra}")
 
     analyzer = ViolenceAnalyzer(speed_thr=speed)
     fps, last = 0.0, time.perf_counter()

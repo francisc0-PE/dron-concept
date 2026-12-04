@@ -65,5 +65,8 @@ class DetectorVoz:
                     scores, _, _ = modelo(audio[:, 0])
                     self._set(es_voz(scores.numpy().mean(axis=0), nombres, self.umbral))
         except Exception as e:  # sin microfono o sin red: el video sigue funcionando
-            print(f"[voz] desactivada: {e}\n      (si es el microfono: revisa Privacidad > Microfono, ver README)")
+            from demo_violencia import aviso_permisos
+
+            ayuda = "\n" + aviso_permisos("Microfono") if "InputStream" in str(e) else ""
+            print(f"[voz] desactivada: {e}{ayuda}")
             self._set((False, "error de microfono", 0.0))
