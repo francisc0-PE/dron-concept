@@ -8,6 +8,18 @@
     python main.py --sin-voz        solo video
     python main.py --listar-mics    ver indices de microfonos
     python main.py --test           ejecutar las pruebas
+
+Orden en la laptop (i7-12700H + RTX 3060 Laptop 6 GB):
+  En casa, con internet (una sola vez):
+    1. python main.py --preparar       descarga los modelos; en la reunion no hara falta internet
+    2. python main.py --test           debe decir "OK: todas las pruebas pasaron"
+    3. python main.py --listar-mics    si el micro bueno no es el predeterminado, anade --mic N abajo
+    4. python main.py --intel          ensayo enchufada (YOLOv8s) y otro desenchufada (modo ahorro)
+  El dia de la demo:
+    5. python main.py --intel          pulsa f (pantalla completa); q para salir
+  Solo si algo falla:
+    python main.py --intel --ligero    si hay tirones
+    python main.py --intel --sin-voz   si el microfono da error
 """
 import argparse
 import os
