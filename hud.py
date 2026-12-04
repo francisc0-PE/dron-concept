@@ -158,8 +158,9 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
              ("MODELO", tel.get("modelo", "--")), ("INFERENCIA", f"{tel.get('inf_ms', 0):.0f} ms"),
              ("VRAM", tel.get("vram", "--")), ("VIDEO", tel.get("res", "--")),
              ("PERSONAS", str(tel.get("personas", 0)))]
-    if tel.get("bateria"):
-        filas.append(("ENERGIA", "BATERIA - ENCHUFA"))
+    bat = tel.get("bateria")  # % si esta en bateria, None con cargador
+    if bat is not None:
+        filas.append(("ENERGIA", f"BATERIA {bat}% | AHORRO"))
     esc = 0.4 * f
     pw = max(int(220 * f), max(_ancho(k, esc) + _ancho(v, esc) for k, v in filas) + int(48 * f))
     ph = int((54 + 19 * len(filas)) * f)
@@ -170,7 +171,7 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
     for i, (k, v) in enumerate(filas):
         yy = m + (64 + 19 * i) * f
         _texto(img, k, x0 + 14 * f, yy, esc, TENUE)
-        _texto(img, v, w - m - 14 * f - _ancho(v, esc), yy, esc, ALERTA if k == "ENERGIA" else TEXTO)
+        _texto(img, v, w - m - 14 * f - _ancho(v, esc), yy, esc, (ALERTA if bat < 20 else AMBAR) if k == "ENERGIA" else TEXTO)
 
     # Audio (abajo izquierda)
     if voz is not None:

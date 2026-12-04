@@ -147,10 +147,10 @@ Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `
 | | `--ryzen` (PC de escritorio) | `--intel` (laptop) |
 |---|---|---|
 | Equipo | Ryzen 5 5600 + RTX 3060 12 GB (170 W) | i7-12700H + RTX 3060 Laptop 6 GB (80–130 W) |
-| Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s (YOLOv8n si no llega) |
+| Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s con cargador; YOLOv8n sin cargador o si no llega |
 | Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 3 fotogramas (10/s): la GPU de laptop es ~30 % más lenta |
 | Prioridad alta + sin EcoQoS | sí | sí: evita que Windows mande Python a los núcleos de eficiencia del Intel 12ª gen |
-| Aviso de batería | — | en consola y en el HUD (en batería la GPU rinde mucho menos) |
+| Sin cargador | — | modo ahorro automático: YOLOv8n y armas 1 de cada 4 fotogramas; el HUD muestra `BATERIA xx% \| AHORRO` |
 
 **Red de seguridad automática:** al arrancar, después de cargar YAMNet, se mide la inferencia real en esa máquina. Si pasa de **16 ms por fotograma** (la mitad del presupuesto de 33 ms a 30 FPS), cambia sola al modelo ligero **YOLOv8n** y lo dice en la consola. El HUD muestra siempre el perfil y el modelo activos. Con `--ligero` se fuerza YOLOv8n desde el principio. La VRAM no es el límite: la demo usa ~0,1 GB.
 
@@ -183,11 +183,26 @@ Teclas: **f** pantalla completa · **q** o **ESC** salir (o cerrar la ventana).
 
 Cada alerta guarda una captura con el HUD en `alertas/alerta_AAAAMMDD_HHMMSS.jpg`, como registro de evidencias.
 
-En la laptop: **enchúfala a la corriente** y elige el modo de rendimiento máximo; en batería Windows limita la GPU.
+### Sin cargador (restaurante, sala sin enchufe)
+
+Funciona. Al arrancar se detecta que la laptop va con batería y entra sola en **modo ahorro**:
+
+- Usa **YOLOv8n** en vez de YOLOv8s: un tercio del cómputo. Sin cargador la GPU de la laptop baja mucho su potencia; así se mantienen los 30 FPS, se calienta menos, hace menos ruido y la batería dura más.
+- Busca armas 1 de cada 4 fotogramas (7,5 veces por segundo).
+- En el HUD sale `ENERGIA: BATERIA xx% | AHORRO` en ámbar (en rojo por debajo del 20 %). Es un dato, no un error.
+- Si la desenchufan en plena demo, baja al momento la búsqueda de armas; el modelo se queda (recargarlo congelaría la imagen unos segundos).
+
+Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería del modelo de laptop. Para no quedarte corto:
+
+1. Lleva la batería al **100 %** antes de salir.
+2. Ensaya en casa **desenchufada**: `.\.venv\Scripts\python main.py --intel` y comprueba que la consola dice `modo ahorro` y que el HUD marca 30 FPS.
+3. Arranca la demo solo cuando vayas a enseñarla y ciérrala (**q**) al terminar.
+4. En Windows, ajusta el modo de energía a **"Máximo rendimiento"** también para batería (Configuración > Sistema > Energía y batería); si no, Windows recorta la GPU todavía más.
+5. Baja el brillo de la pantalla y desactiva el ahorro de batería de Windows durante la demo.
 
 ### Checklist del día de la demo (laptop)
 
-1. **Enchufada a la corriente** y en modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
+1. Enchufada si hay enchufe (usa YOLOv8s); si no, batería al 100 % (modo ahorro, ver arriba). Modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
 2. Cierra juegos, OBS, Discord y navegadores pesados.
 3. Haz `--preparar` en casa con internet; en la reunión no hace falta.
 4. Permisos de cámara y micrófono para Python (ver "Problemas comunes").

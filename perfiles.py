@@ -4,8 +4,8 @@
 - intel: laptop (i7-12700H + RTX 3060 Laptop 6 GB, 80-130 W segun el fabricante).
 
 Ambas usan YOLOv8s si les da el tiempo; al arrancar se mide la inferencia real y, si no cabe en el
-presupuesto de un fotograma a 30 FPS, se pasa sola a YOLOv8n (mas ligero). La VRAM no limita:
-la demo usa ~0.1 GB.
+presupuesto de un fotograma a 30 FPS, se pasa sola a YOLOv8n (mas ligero). Sin cargador se usa
+YOLOv8n directamente (modo ahorro). La VRAM no limita: la demo usa ~0.1 GB.
 """
 import ctypes
 import sys
@@ -20,6 +20,9 @@ LIGEROS = ("yolov8n-pose.pt", "yolov8n.pt")
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
 # el resto queda para HUD (~3 ms), pantalla y margen ante picos.
 PRESUPUESTO_MS = 16.0
+# En bateria: YOLOv8n y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
+# cargador y el modelo ligero gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
+DET_CADA_BATERIA = 4
 
 
 def detectar(nombre_gpu):
@@ -60,9 +63,11 @@ class _EstadoEnergia(ctypes.Structure):
                 ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
 
 
-def en_bateria():
-    """True si un portatil esta desenchufado (en bateria la GPU baja mucho su potencia)."""
+def bateria():
+    """Porcentaje de bateria si el portatil esta desenchufado; None si esta enchufado o es un PC de escritorio."""
     if sys.platform != "win32":
-        return False
+        return None
     e = _EstadoEnergia()
-    return bool(ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(e))) and e.ACLineStatus == 0
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(e)) or e.ACLineStatus != 0:
+        return None
+    return min(e.BatteryLifePercent, 100)  # 255 = desconocido

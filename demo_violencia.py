@@ -143,8 +143,12 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p
     vram_total = torch.cuda.get_device_properties(0).total_memory / 2**30
     print(f"GPU {gpu} | perfil {pf['nombre']} ({pf['equipo']}) | prioridad alta: {'si' if prioridad else 'no'}")
-    if perfiles.en_bateria():
-        print("AVISO: la laptop esta en BATERIA. Enchufala: en bateria la GPU rinde mucho menos.")
+    # Sin cargador (p. ej. en un restaurante): modo ahorro automatico para mantener 30 FPS y alargar la bateria.
+    nivel = perfiles.bateria()
+    if nivel is not None:
+        ligero, det_cada = True, max(det_cada, perfiles.DET_CADA_BATERIA)
+        print(f"Bateria {nivel}%: modo ahorro (YOLOv8n, armas 1 de cada {det_cada} fotogramas). "
+              "Con cargador se usa YOLOv8s.")
 
     cam = Captura(source, ancho, alto)
     if not cam.ok:
@@ -200,7 +204,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     vistos, armas, alerta_previa = set(), [], False
     tel = {"gpu": gpu, "fps": 0.0, "inf_ms": 0.0, "vram": f"-- / {vram_total:.0f} GB",
            "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0,
-           "perfil": pf["nombre"], "modelo": modelo, "bateria": perfiles.en_bateria()}
+           "perfil": pf["nombre"], "modelo": modelo, "bateria": nivel}
     cuenta, t_fps, n = 0, time.perf_counter(), 0
     win = "VIGIA AI - Vigilancia autonoma con IA local"
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
@@ -253,7 +257,10 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                 tel["fps"] = cuenta / (ahora - t_fps)
                 cuenta, t_fps = 0, ahora
                 tel["vram"] = f"{torch.cuda.memory_reserved(0) / 2**30:.1f} / {vram_total:.0f} GB"
-                tel["bateria"] = perfiles.en_bateria()
+                tel["bateria"] = perfiles.bateria()
+                # Si se desenchufa en plena demo: menos busquedas de armas al momento (el modelo se queda,
+                # recargarlo congelaria la imagen ~3 s).
+                det_cada = pf["det_cada"] if tel["bateria"] is None else max(pf["det_cada"], perfiles.DET_CADA_BATERIA)
 
             cv2.imshow(win, frame)
             tecla = cv2.waitKey(1) & 0xFF
