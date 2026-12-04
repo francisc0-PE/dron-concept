@@ -1,8 +1,9 @@
 """Self-test de la heuristica (no necesita webcam ni modelos). Ejecutar: python test_analizador.py"""
 import numpy as np
 
-from demo_violencia import ViolenceAnalyzer, dibujar_personas
-from deteccion_voz import es_voz
+from demo_violencia import ViolenceAnalyzer
+from deteccion_voz import es_voz, nivel_audio
+from hud import dibujar_hud, dibujar_personas
 
 FPS = 30
 
@@ -55,5 +56,23 @@ nombres = ["Speech", "Music", "Dog", "Conversation"]
 assert es_voz(np.array([0.8, 0.1, 0.0, 0.2]), nombres) == (True, "Speech", 0.8)
 hablando, top, _ = es_voz(np.array([0.05, 0.9, 0.0, 0.1]), nombres)
 assert not hablando and top == "Music"
+
+# Barra de sonido: silencio = 0, hablar fuerte > hablar bajo, saturado ~1
+t = np.arange(800) / 16000
+assert nivel_audio(np.zeros(800)) == 0.0
+bajo, fuerte = nivel_audio(0.01 * np.sin(2 * np.pi * 200 * t)), nivel_audio(0.3 * np.sin(2 * np.pi * 200 * t))
+assert 0 < bajo < fuerte < 1, (bajo, fuerte)
+assert nivel_audio(np.ones(800)) == 1.0
+
+
+# HUD completo (alerta + voz) no falla y cambia la imagen
+class VozFalsa:
+    def estado(self):
+        return True, "Speech", 0.8, 0.7
+
+
+img = np.zeros((480, 640, 3), np.uint8)
+dibujar_hud(img, True, ["golpe rapido"], 29.5, 1, "GPU NVIDIA GeForce RTX 3060", VozFalsa())
+assert img.any()
 
 print("OK: todas las pruebas pasaron")

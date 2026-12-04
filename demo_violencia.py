@@ -29,9 +29,6 @@ WEAPONS = {"knife", "baseball bat", "scissors"}
 KP_CONF = 0.5  # confianza minima de un punto clave para usarlo
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
 
-VERDE, ROJO, BLANCO = (0, 200, 0), (0, 0, 255), (255, 255, 255)
-
-
 def _touch(a, b):
     """True si dos cajas (x1, y1, x2, y2) se solapan."""
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
@@ -113,41 +110,11 @@ def exigir_gpu():
     return torch.cuda.get_device_name(0)
 
 
-def dibujar_personas(img, persons, fast):
-    for pid, box, k in persons:
-        col = ROJO if pid in fast else VERDE
-        x1, y1, x2, y2 = map(int, box)
-        cv2.rectangle(img, (x1, y1), (x2, y2), col, 2)
-        for a, b in ESQUELETO:
-            if k[a, 2] > KP_CONF and k[b, 2] > KP_CONF:
-                cv2.line(img, (int(k[a, 0]), int(k[a, 1])), (int(k[b, 0]), int(k[b, 1])), col, 2)
-        for i, (x, y, c) in enumerate(k):
-            if c > KP_CONF:
-                es_muneca = i in MUNECAS
-                cv2.circle(img, (int(x), int(y)), 6 if es_muneca else 3, ROJO if es_muneca else BLANCO, -1)
-        # Etiqueta sobre la cabeza si se ve la nariz; si no, en la esquina de la caja.
-        lx, ly = (k[NARIZ, 0] - 20, k[NARIZ, 1] - 40) if k[NARIZ, 2] > KP_CONF else (x1, y1 - 8)
-        cv2.putText(img, f"ID {pid}", (int(lx), max(int(ly), 75)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, col, 2)
-
-
-def draw_banner(img, alert, reasons, fps, n_people, disp, voz):
-    h, w = img.shape[:2]
-    cv2.rectangle(img, (0, 0), (w, 60), (0, 0, 220) if alert else (0, 150, 0), -1)
-    title = "ALERTA: POSIBLE VIOLENCIA" if alert else "Estado: normal"
-    cv2.putText(img, title, (12, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, BLANCO, 2)
-    if alert:
-        cv2.putText(img, " | ".join(reasons), (12, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, ROJO, 2)
-    if voz is not None:
-        hablando, etiqueta, p = voz.estado()
-        txt = f"MIC: HABLANDO ({p:.0%})" if hablando else f"MIC: {etiqueta[:30]}"
-        cv2.putText(img, txt, (12, h - 45), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255) if hablando else BLANCO, 2)
-    cv2.putText(img, f"{disp} | FPS: {fps:.1f} | Personas: {n_people}", (12, h - 15),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, BLANCO, 2)
-
-
 def run(source="0", conf=0.45, speed=2.5, voz=None):
-    """Bucle principal de video. voz: objeto con .estado() -> (hablando, etiqueta, prob) o None."""
+    """Bucle principal de video. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) o None."""
     from ultralytics import YOLO  # import tardio: los tests no necesitan cargar torch
+
+    import hud  # import tardio: hud importa constantes de este modulo
 
     disp = "GPU " + exigir_gpu()
     dev, half = 0, True  # GPU 0 en FP16: ~2x mas rapido y la mitad de VRAM (cabe de sobra en 6 GB)
@@ -189,16 +156,13 @@ def run(source="0", conf=0.45, speed=2.5, voz=None):
         alert, reasons = analyzer.update(t, persons, weapons)
 
         out = frame.copy()
-        dibujar_personas(out, persons, analyzer.fast)
-        for (x1, y1, x2, y2), c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls):
-            cv2.rectangle(out, (x1, y1), (x2, y2), ROJO, 3)
-            cv2.putText(out, det.names[int(c)].upper(), (x1, max(y1 - 8, 75)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, ROJO, 2)
+        hud.dibujar_personas(out, persons, analyzer.fast)
+        hud.dibujar_armas(out, [(*xyxy, det.names[int(c)]) for xyxy, c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls)])
 
         now = time.perf_counter()
         fps = 0.9 * fps + 0.1 / max(now - last, 1e-6)
         last = now
-        draw_banner(out, alert, reasons, fps, len(persons), disp, voz)
+        hud.dibujar_hud(out, alert, reasons, fps, len(persons), disp, voz)
 
         cv2.imshow(win, out)
         if cv2.waitKey(1) & 0xFF in (ord("q"), 27):

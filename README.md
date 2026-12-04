@@ -12,7 +12,7 @@ La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)**. Si no hay GPU,
 | Objetos peligrosos | `yolov8s.pt` (COCO) | GPU (FP16) | Detecta `knife` (cuchillo), `baseball bat` (bate) y `scissors` (tijeras) |
 | Detección de violencia | Heurística `ViolenceAnalyzer` | — (reglas ligeras) | Combina las señales de abajo y emite una alerta |
 | Detección de voz | **YAMNet** (Google, descargado de Kaggle Models con `kagglehub`) | CPU, en un hilo aparte* | Clasifica el audio del micrófono (521 clases) y dice si hablas |
-| Visualización | OpenCV | — | Esqueleto propio, cajas de armas, banner de estado, micrófono, GPU y FPS |
+| HUD | OpenCV (`hud.py`) | — | Interfaz limpia: paneles translúcidos, esqueleto, barra de sonido, GPU y FPS |
 
 \* TensorFlow no tiene soporte de GPU en Windows nativo. YAMNet es diminuto (~3 MB), así que en CPU no se nota y deja la GPU entera para YOLOv8s.
 
@@ -23,7 +23,17 @@ La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)**. Si no hay GPU,
 11-12 caderas, 13-14 rodillas, 15-16 tobillos
 ```
 
-El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **muñecas** (`MUNECAS = (9, 10)`) van resaltadas en rojo porque son las que miden los golpes; el ID de cada persona se coloca sobre la **nariz** (`NARIZ = 0`). Una persona que acaba de golpear se dibuja en rojo.
+El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **muñecas** (`MUNECAS = (9, 10)`) van resaltadas en rojo porque son las que miden los golpes; el ID de cada persona se coloca sobre la **nariz** (`NARIZ = 0`).
+
+### HUD
+
+| Zona | Qué muestra |
+|------|-------------|
+| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: POSIBLE VIOLENCIA** con los motivos debajo. En alerta, toda la imagen se enmarca en rojo |
+| Arriba derecha | GPU, FPS y número de personas |
+| Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en rojo si acaba de golpear |
+| Armas | Esquinas rojas con el nombre del objeto |
+| Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina |
 
 ### Señales de violencia
 
@@ -35,15 +45,18 @@ La alerta solo salta con **3 o más eventos en los últimos 10 fotogramas** (evi
 
 ### Voz (YAMNet)
 
-Cada ~1 segundo YAMNet analiza el audio del micrófono. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono o red, la voz se desactiva y el video sigue funcionando.
+**Barra de sonido:** el micrófono se lee en bloques de 50 ms, así que la barra reacciona al instante: habla bajo y se llenan pocos segmentos verdes; habla fuerte y llega a los amarillos; grita o sopla al micro y llega a los rojos. Sube al momento y baja suave. Va de −60 dB (silencio) a 0 dB (saturado).
+
+Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono o red, la voz se desactiva y el video sigue funcionando.
 
 ## Arquitectura
 
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
-├── demo_violencia.py    # video: YOLOv8s pose + objetos en GPU, heurística y dibujo
-├── deteccion_voz.py     # audio: micrófono + YAMNet en un hilo
-└── test_analizador.py   # pruebas (heurística, esqueleto, voz) sin cámara ni modelos
+├── demo_violencia.py    # video: YOLOv8s pose + objetos en GPU y heurística de violencia
+├── hud.py               # interfaz sobre el video (paneles, esqueleto, barra de sonido)
+├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet en un hilo
+└── test_analizador.py   # pruebas (heurística, HUD, barra de sonido, voz) sin cámara ni modelos
 requirements.txt     # dependencias (PyTorch con CUDA 12.6, TensorFlow, kagglehub, sounddevice)
 .gitignore           # excluye .venv, pesos .pt, videos, cachés
 ```
@@ -105,9 +118,9 @@ En la laptop: **enchúfala a la corriente** y elige el modo de rendimiento máxi
 
 ### Cómo hacer la demo delante de los inversores
 
-1. `.\.venv\Scripts\python main.py`: apareces con tu esqueleto y el banner verde **"Estado: normal"**. Abajo se ve **"GPU NVIDIA GeForce RTX 3060 …"** y los FPS.
-2. Habla: abajo aparece **"MIC: HABLANDO"**. Calla: muestra `Silence`.
-3. Lanza unos puñetazos rápidos al aire: tu esqueleto se pone rojo y el banner muestra **"ALERTA: POSIBLE VIOLENCIA — golpe rapido"**.
+1. `.\.venv\Scripts\python main.py`: apareces con tu esqueleto y **SISTEMA NORMAL** arriba a la izquierda; arriba a la derecha, la GPU y los FPS.
+2. Habla bajo y luego fuerte: la barra de sonido sube de verde a amarillo/rojo y aparece **HABLANDO xx%**. Calla: muestra `Silence`.
+3. Lanza unos puñetazos rápidos al aire: tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: POSIBLE VIOLENCIA — golpe rapido**.
 4. Muestra unas tijeras o un cuchillo de cocina: caja roja y **"arma: scissors" / "arma: knife"**.
 5. Para una escena de dos personas, usa un video: `--source pelea.mp4`.
 
