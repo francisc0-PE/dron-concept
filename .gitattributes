@@ -1,0 +1,2 @@
+# Los .bat necesitan saltos de linea de Windows (tambien al descargar el ZIP de GitHub)
+*.bat text eol=crlf

@@ -131,4 +131,12 @@ assert perfiles.bateria() is None or 0 <= perfiles.bateria() <= 100
 assert ViolenceAnalyzer().amenaza() == 0.0
 assert run(30, frames=8)[2].amenaza() == 1.0  # 7 golpes rapidos seguidos
 
+# YAMNet en PyTorch da lo mismo que el original de TensorFlow (referencia guardada en yamnet.npz)
+from pathlib import Path
+
+from deteccion_voz import Yamnet
+
+ref = np.load(Path(__file__).with_name("yamnet.npz"))
+assert np.abs(Yamnet("cpu")(ref["ref_audio"]) - ref["ref_scores"]).max() < 1e-4
+
 print("OK: todas las pruebas pasaron")

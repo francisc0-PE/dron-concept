@@ -11,6 +11,7 @@
 
 Orden en la laptop (i7-12700H + RTX 3060 Laptop 6 GB):
   En casa, con internet (una sola vez):
+    0. doble clic en instalar.bat      crea .venv, instala las librerias y hace los pasos 1 y 2
     1. python main.py --preparar       descarga los modelos; en la reunion no hara falta internet
     2. python main.py --test           debe decir "OK: todas las pruebas pasaron"
     3. python main.py --listar-mics    si el micro bueno no es el predeterminado, anade --mic N abajo
@@ -22,13 +23,8 @@ Orden en la laptop (i7-12700H + RTX 3060 Laptop 6 GB):
     python main.py --intel --sin-voz   si el microfono da error
 """
 import argparse
-import os
 import runpy
 from pathlib import Path
-
-# Silencia los mensajes informativos de TensorFlow (oneDNN, instrucciones de CPU) en la consola.
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
-os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 
 def main():
@@ -41,7 +37,7 @@ def main():
     ap.add_argument("--ligero", action="store_true",
                     help="forzar YOLOv8n (sin flag se usa YOLOv8s y solo se baja a n si no llega a 30 FPS)")
     ap.add_argument("--preparar", action="store_true",
-                    help="descargar todos los modelos (YOLOv8s, YOLOv8n, YAMNet) y salir")
+                    help="descargar los modelos de video (YOLOv8s, YOLOv8n) y salir; YAMNet ya viene en el repo")
     ap.add_argument("--source", default="0", help="indice de webcam (0, 1, ...) o ruta a un video")
     ap.add_argument("--conf", type=float, default=0.45, help="confianza minima de deteccion")
     ap.add_argument("--speed", type=float, default=2.5,
@@ -57,15 +53,12 @@ def main():
         runpy.run_path(str(Path(__file__).with_name("test_analizador.py")), run_name="__main__")
         return
     if args.preparar:
-        import kagglehub
         from ultralytics import YOLO
 
         import perfiles
-        from deteccion_voz import YAMNET_KAGGLE
 
         for pesos in perfiles.NORMALES + perfiles.LIGEROS:
             YOLO(pesos)  # descarga si falta
-        kagglehub.model_download(YAMNET_KAGGLE)
         print("Listo: todos los modelos descargados. La demo ya funciona sin internet.")
         return
     if args.listar_mics:

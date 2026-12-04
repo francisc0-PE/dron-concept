@@ -1,4 +1,5 @@
-# PyTorch con CUDA 12.6 (la demo corre solo en GPU NVIDIA; requiere driver >= 560).
+# Instalar con:  .venv\Scripts\pip install --no-cache-dir -r requirements.txt   (~3 GB de descarga)
+# PyTorch con CUDA 12.6: trae CUDA dentro, no hay que instalar CUDA aparte; solo el driver NVIDIA >= 560.
 --extra-index-url https://download.pytorch.org/whl/cu126
 torch==2.14.1+cu126
 torchvision==0.29.1+cu126
@@ -8,7 +9,5 @@ ultralytics>=8.4
 opencv-python>=4.8
 lap>=0.5.12
 
-# Audio (YAMNet). TensorFlow corre en CPU en Windows; YAMNet es muy ligero.
-tensorflow>=2.20
-kagglehub>=0.3
+# Audio: microfono. YAMNet corre con PyTorch (pesos en yamnet.npz), sin TensorFlow.
 sounddevice>=0.5

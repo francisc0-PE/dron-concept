@@ -1,11 +1,14 @@
-"""Deteccion de voz en tiempo real con YAMNet (Google, via Kaggle Models) sobre el microfono.
+"""Deteccion de voz en tiempo real con YAMNet (Google) sobre el microfono.
 
 YAMNet clasifica audio en 521 clases (AudioSet). Aqui se usa para saber si alguien habla.
 Ademas mide el volumen (dBFS) para la barra de sonido del HUD.
 Corre en un hilo aparte (en CPU: es un modelo muy ligero) para no frenar el video.
+
+YAMNet esta portado a PyTorch (clase Yamnet) con los pesos oficiales exportados a yamnet.npz: da los
+mismos resultados que el original de TensorFlow sin instalar TensorFlow (~1.5 GB menos).
 """
-import csv
 import threading
+from pathlib import Path
 
 import numpy as np
 
@@ -15,8 +18,8 @@ BLOQUE = 800  # 50 ms: la barra de sonido se actualiza 20 veces por segundo
 BLOQUES_POR_YAMNET = 10  # YAMNet cada 0.5 s sobre el ultimo ~1 s de audio
 DB_MIN = -60.0  # silencio en la barra
 CAIDA = 0.85  # la barra sube al instante y baja suave (por bloque)
-# tfhub.dev ya no sirve modelos: YAMNet se publica ahora en Kaggle Models.
-YAMNET_KAGGLE = "google/yamnet/tensorFlow2/yamnet"
+RUTA_YAMNET = Path(__file__).with_name("yamnet.npz")  # pesos de YAMNet (Apache 2.0), van en el repo
+ESTRIDES = (1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 1)  # las 13 capas separables de YAMNet (MobileNet v1)
 CLASES_VOZ = {"Speech", "Child speech, kid speaking", "Conversation",
               "Narration, monologue", "Babbling", "Whispering"}
 
@@ -32,6 +35,58 @@ def nivel_audio(audio):
     """Volumen del bloque en 0..1 para la barra: -60 dBFS -> 0, 0 dBFS -> 1."""
     db = 20 * np.log10(np.sqrt(np.mean(np.square(audio))) + 1e-10)
     return float(np.clip((db - DB_MIN) / -DB_MIN, 0.0, 1.0))
+
+
+def _same(x, k, s):
+    """Relleno 'SAME' de TensorFlow: con stride 2 es asimetrico (sobra 1 abajo/derecha), PyTorch no lo hace solo."""
+    pads = []
+    for n in (x.shape[3], x.shape[2]):  # F.pad: (izq, der, arriba, abajo)
+        total = max((-(-n // s) - 1) * s + k - n, 0)
+        pads += [total // 2, total - total // 2]
+    return pads
+
+
+class Yamnet:
+    """YAMNet en PyTorch: log-mel 64 bandas (STFT 25 ms / 10 ms) + MobileNet v1 + 521 salidas sigmoide."""
+
+    def __init__(self, dispositivo="cpu"):
+        import torch
+
+        self.torch, self.dispositivo = torch, dispositivo
+        d = np.load(RUTA_YAMNET)
+        a_torch = lambda a: torch.from_numpy(np.ascontiguousarray(a, np.float32)).to(dispositivo)
+
+        def bn(i):  # BatchNorm de YAMNet: sin gamma, eps 1e-4. Se aplica como x * escala + desplazamiento.
+            esc = 1 / np.sqrt(d[f"{i}/moving_variance"] + 1e-4)
+            desp = d[f"{i}/beta"] - d[f"{i}/moving_mean"] * esc
+            return a_torch(esc.reshape(1, -1, 1, 1)), a_torch(desp.reshape(1, -1, 1, 1))
+
+        # Kernels de TF [alto, ancho, entrada, salida] -> PyTorch [salida, entrada, alto, ancho]
+        self.capas = [(a_torch(d["0/kernel"].transpose(3, 2, 0, 1)), 2, 1, *bn(1))]
+        i = 2
+        for s in ESTRIDES:
+            dw = d[f"{i}/depthwise_kernel"].transpose(2, 3, 0, 1)
+            self.capas.append((a_torch(dw), s, dw.shape[0], *bn(i + 1)))  # depthwise: un grupo por canal
+            self.capas.append((a_torch(d[f"{i + 2}/kernel"].transpose(3, 2, 0, 1)), 1, 1, *bn(i + 3)))
+            i += 4
+        self.w_fc, self.b_fc = a_torch(d[f"{i}/kernel"]), a_torch(d[f"{i}/bias"])
+        self.mel = a_torch(d["mel"])
+        self.ventana = torch.hann_window(400, periodic=True, device=dispositivo)
+        self.nombres = [str(n) for n in d["nombres"]]
+
+    def __call__(self, audio):
+        """audio: N_YAMNET muestras float32 a 16 kHz. Devuelve la probabilidad de cada clase (521,)."""
+        torch = self.torch
+        F = torch.nn.functional
+        with torch.inference_mode():
+            x = torch.from_numpy(np.asarray(audio, np.float32)).to(self.dispositivo)
+            espectro = torch.fft.rfft(x.unfold(0, 400, 160) * self.ventana, n=512).abs()
+            x = torch.log(espectro @ self.mel + 0.001)[None, None]  # log-mel [1, 1, 96, 64]
+            for w, s, grupos, esc, desp in self.capas:
+                if w.shape[-1] > 1:
+                    x = F.pad(x, _same(x, w.shape[-1], s))
+                x = F.relu(F.conv2d(x, w, stride=s, groups=grupos) * esc + desp)
+            return torch.sigmoid(x.mean((2, 3)) @ self.w_fc + self.b_fc)[0].cpu().numpy()
 
 
 class DetectorVoz:
@@ -59,16 +114,14 @@ class DetectorVoz:
 
     def _bucle(self):
         try:
-            import kagglehub
             import sounddevice as sd
-            import tensorflow as tf
+            import torch
 
-            # YAMNet es diminuto: 2 hilos bastan y asi no le roba CPU al bucle de video (30 FPS estables).
-            tf.config.threading.set_intra_op_parallelism_threads(2)
-            tf.config.threading.set_inter_op_parallelism_threads(1)
-            modelo = tf.saved_model.load(kagglehub.model_download(YAMNET_KAGGLE))  # se cachea la 1a vez
-            with tf.io.gfile.GFile(modelo.class_map_path().numpy().decode()) as f:
-                nombres = [r["display_name"] for r in csv.DictReader(f)]
+            # En CPU y no en GPU: la GPU graba CUDA Graphs al arrancar y otro hilo usandola a la vez
+            # romperia la grabacion. YAMNet es diminuto: 2 hilos bastan y no le roban CPU al video.
+            torch.set_num_threads(2)
+            modelo = Yamnet("cpu")
+            nombres = modelo.nombres
             buf = np.zeros(N_YAMNET, np.float32)  # ultimo ~1 s de audio
             with sd.InputStream(samplerate=SR, channels=1, dtype="float32", device=self.mic) as stream:
                 with self._lock:
@@ -81,10 +134,10 @@ class DetectorVoz:
                         self._nivel = max(nivel_audio(audio), self._nivel * CAIDA)
                     i += 1
                     if i % BLOQUES_POR_YAMNET == 0:
-                        voz = es_voz(modelo(buf)[0].numpy().mean(axis=0), nombres, self.umbral)
+                        voz = es_voz(modelo(buf), nombres, self.umbral)
                         with self._lock:
                             self._voz = voz
-        except Exception as e:  # sin microfono o sin red: el video sigue funcionando
+        except Exception as e:  # sin microfono: el video sigue funcionando
             from demo_violencia import aviso_permisos
 
             ayuda = "\n" + aviso_permisos("Microfono") if "InputStream" in str(e) else ""

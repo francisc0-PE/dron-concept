@@ -189,8 +189,8 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
         raise SystemExit(f"No se pudo abrir la fuente de video: {source}\n{extra}")
     print(f"Fuente: {cam.resolucion[0]}x{cam.resolucion[1]} @ {cam.fps:.0f} FPS")
 
-    # Cargar TensorFlow compite por la CPU: se espera a YAMNet ANTES de calibrar (si no, la medicion sale
-    # inflada y se elegiria el modelo ligero sin necesidad) y para que el video vaya fluido desde el inicio.
+    # Se espera a que YAMNet cargue (menos de 1 s) ANTES de calibrar: si compitiera por la CPU durante la
+    # medicion, saldria inflada y se elegiria el modelo ligero sin necesidad.
     limite = time.perf_counter() + 20
     while voz is not None and voz.estado()[1] == "cargando YAMNet..." and time.perf_counter() < limite:
         time.sleep(0.1)

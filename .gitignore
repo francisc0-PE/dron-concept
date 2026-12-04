@@ -19,7 +19,7 @@ env/
 *.mov
 *.mkv
 
-# Pesos de modelos (se descargan solos al ejecutar)
+# Pesos de modelos (YOLO se descarga solo con --preparar; yamnet.npz SI va en el repo)
 *.pt
 *.engine
 *.onnx

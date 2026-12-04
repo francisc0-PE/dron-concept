@@ -34,11 +34,11 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 |------|------------------|-------------|------------|
 | Personas + esqueleto | `yolov8s-pose.pt` + tracker ByteTrack | GPU (FP16) | Detecta a cada persona, le asigna un ID y obtiene 17 puntos clave |
 | Detección de violencia | Heurística `ViolenceAnalyzer` | — (reglas ligeras) | Combina las señales de abajo y emite una alerta |
-| Detección de voz | **YAMNet** (Google, descargado de Kaggle Models con `kagglehub`) | CPU, en un hilo aparte* | Clasifica el audio del micrófono (521 clases) y dice si hablas |
+| Detección de voz | **YAMNet** (Google), portado a PyTorch* | CPU, en un hilo aparte | Clasifica el audio del micrófono (521 clases) y dice si hablas |
 | HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio y registro de eventos |
 | Evidencia | OpenCV | Hilo aparte | Guarda una captura en `alertas/` al inicio de cada alerta |
 
-\* TensorFlow no tiene soporte de GPU en Windows nativo. YAMNet es diminuto (~3 MB), así que en CPU no se nota y deja la GPU entera para YOLOv8s.
+\* YAMNet se publica para TensorFlow, que ocupaba 1,5 GB solo para este modelo. Sus pesos oficiales están exportados a `yamnet.npz` (15 MB, va en el repo) y la red está reescrita en PyTorch (`deteccion_voz.py`, clase `Yamnet`). Da los mismos resultados que el original (diferencia máxima 0,0000004; lo comprueba `--test`). Tarda ~7 ms cada 0,5 s en 2 hilos de CPU y deja la GPU entera para YOLOv8s. YAMNet es de Google con licencia Apache 2.0.
 
 ### Esqueleto (puntos clave COCO)
 
@@ -75,7 +75,7 @@ La alerta de golpe rápido solo salta con **3 o más eventos en los últimos 10 
 
 **Barra de sonido:** el micrófono se lee en bloques de 50 ms, así que la barra reacciona al instante: habla bajo y se llenan pocos segmentos verdes; habla fuerte y llega a los amarillos; grita o sopla al micro y llega a los rojos. Sube al momento y baja suave. Va de −60 dB (silencio) a 0 dB (saturado).
 
-Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono o red, la voz se desactiva y el video sigue funcionando.
+Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono, la voz se desactiva y el video sigue funcionando.
 
 ## Arquitectura
 
@@ -86,19 +86,30 @@ main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plan
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
 ├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
 ├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, registro)
-├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet en un hilo
-└── test_analizador.py   # pruebas (heurística, HUD, barra de sonido, voz) sin cámara ni modelos
-requirements.txt     # dependencias (PyTorch con CUDA 12.6, TensorFlow, kagglehub, sounddevice)
-.gitignore           # excluye .venv, pesos .pt, videos, cachés y alertas/
+├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch) en un hilo
+└── test_analizador.py   # pruebas (heurística, HUD, barra de sonido, YAMNet) sin cámara
+yamnet.npz           # pesos de YAMNet (15 MB, Apache 2.0)
+instalar.bat         # instalación de un clic en un PC nuevo
+requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV, sounddevice)
+.gitignore           # excluye .venv, pesos .pt de YOLO, videos, cachés y alertas/
+.gitattributes       # instalar.bat con saltos de línea de Windows
 ```
 
 ## Requisitos
 
 - Windows 10/11 con **GPU NVIDIA** (probado con RTX 3060 de 12 GB; la RTX 3060 Laptop de 6 GB va sobrada: la demo usa ~1 GB de VRAM).
 - **Driver NVIDIA 560 o superior** (CUDA 12.6). Actualízalo desde la NVIDIA App si hace falta.
-- Python 3.10 – 3.13.
+- **Python 3.13** de [python.org](https://www.python.org/downloads/) (marca *"Add python.exe to PATH"* al instalar). Mejor que el de la Microsoft Store, que da problemas de permisos con la cámara y el micrófono.
+- **~5 GB libres** en disco e **internet solo para instalar** (~3 GB de descarga). Después funciona sin conexión.
+- **No hace falta instalar CUDA ni TensorFlow aparte**: PyTorch trae CUDA dentro y YAMNet ya no usa TensorFlow.
 
-## Instalación
+## Instalación en un PC nuevo (por ejemplo, la laptop)
+
+Lo que se baja de GitHub es solo el código (~16 MB). Las librerías (PyTorch con CUDA, YOLO, OpenCV…) **no** van en el repositorio: se descargan e instalan en una carpeta `.venv` dentro del proyecto. Para eso sirve `pip install -r requirements.txt`.
+
+**Opción fácil:** descarga el proyecto (botón verde **Code → Download ZIP** en GitHub y descomprímelo, o con `git clone`) y haz **doble clic en `instalar.bat`**. Crea el `.venv`, instala todo, descarga los modelos de YOLO y ejecuta las pruebas. Al final debe decir `OK: todas las pruebas pasaron`, el nombre de la GPU y `LISTO`.
+
+**Opción manual** (lo mismo, paso a paso, en PowerShell dentro de la carpeta del proyecto):
 
 ```powershell
 git clone https://github.com/francisc0-PE/dron-concept.git vigia-ai
@@ -109,24 +120,29 @@ cd vigia-ai
 ```
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 ```
 
 ```powershell
-.\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\python -m pip install --no-cache-dir -r requirements.txt
 ```
-
-Comprueba que PyTorch ve la GPU (debe imprimir `True` y el nombre de la tarjeta):
-
-```powershell
-.\.venv\Scripts\python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
-```
-
-Descarga **todos** los modelos (YOLOv8s, YOLOv8n de reserva y YAMNet) mientras tengas internet. Después la demo funciona sin conexión:
 
 ```powershell
 .\.venv\Scripts\python main.py --preparar
 ```
+
+```powershell
+.\.venv\Scripts\python main.py --test
+```
+
+### ¿Por qué ocupa tanto? ¿Se puede comprimir?
+
+La carpeta `.venv` ocupa **~4,5 GB** y casi todo es **PyTorch con CUDA (~4 GB)**: lleva dentro las librerías de NVIDIA (cuDNN, cuBLAS…) que hacen que la IA corra en la GPU. No se puede quitar sin perder la GPU.
+
+- Ya se recortó lo que sobraba: sin TensorFlow (−1,5 GB) y sin el detector de armas.
+- `--no-cache-dir` evita que pip guarde además otra copia de las descargas (otros ~3 GB).
+- **No copies ni comprimas el `.venv` para pasarlo a otro PC.** Un entorno virtual guarda rutas de la máquina donde se creó (usuario, versión de Python) y en otro PC no arranca. Además, los archivos de CUDA ya están comprimidos: un ZIP apenas baja de tamaño. Lo correcto es instalar en cada PC con `instalar.bat`.
+- Para borrarlo todo después de la demo, basta con eliminar la carpeta del proyecto.
 
 ## Uso
 
