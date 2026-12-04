@@ -1,0 +1,14 @@
+# PyTorch con CUDA 12.6 (la demo corre solo en GPU NVIDIA; requiere driver >= 560).
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.14.1+cu126
+torchvision==0.29.1+cu126
+
+# Vision
+ultralytics>=8.4
+opencv-python>=4.8
+lap>=0.5.12
+
+# Audio (YAMNet). TensorFlow corre en CPU en Windows; YAMNet es muy ligero.
+tensorflow>=2.20
+kagglehub>=0.3
+sounddevice>=0.5
