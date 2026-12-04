@@ -11,18 +11,16 @@ import ctypes
 import sys
 
 PERFILES = {
-    "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB", "det_cada": 2},
-    # GPU de laptop ~25-35 % mas lenta: las armas se buscan 1 de cada 3 fotogramas (10 veces por segundo).
-    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 3},
+    "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB"},
+    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB"},
 }
-NORMALES = ("yolov8s-pose.pt", "yolov8s.pt")
-LIGEROS = ("yolov8n-pose.pt", "yolov8n.pt")
+NORMALES = ("yolov8s-pose.pt",)
+LIGEROS = ("yolov8n-pose.pt",)
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
 # el resto queda para HUD (~3 ms), pantalla y margen ante picos.
 PRESUPUESTO_MS = 16.0
-# En bateria: YOLOv8n y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
-# cargador y el modelo ligero gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
-DET_CADA_BATERIA = 4
+# En bateria se usa YOLOv8n: la GPU de laptop baja mucho su potencia sin cargador y el modelo ligero
+# gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
 
 
 def detectar(nombre_gpu):

@@ -8,22 +8,22 @@ La inferencia de video corre **solo en GPU NVIDIA (CUDA, FP16)** a **1280×720 y
 
 ## Rendimiento medido
 
-Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking + armas + HUD + YAMNet). Medido en una RTX 3060 de 12 GB con Ryzen 5:
+Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking + HUD + YAMNet). Medido en una RTX 3060 de 12 GB con Ryzen 5:
 
 | Métrica | Antes de optimizar | Ahora |
 |---------|-------------------|-------|
 | FPS | 25 (y ~1 FPS con YAMNet cargando) | **30,0** (300 de 300 fotogramas) |
-| Inferencia por fotograma | 26 ms | **~11 ms** |
+| Inferencia por fotograma | 26 ms | **~8 ms** |
 | VRAM usada por la demo | — | **~0,1 GB** (cabe de sobra en 6 GB) |
 | Dibujo del HUD | — | ~2,6 ms |
 
 ### Cómo se consigue (arquitectura de tiempo real)
 
 1. **Captura en un hilo propio** (`captura.py`): la cámara se lee a 720p/30 FPS en MJPG sin esperar a la IA, y la IA siempre procesa el fotograma más reciente, sin cola ni lag acumulado.
-2. **CUDA Graphs** (`acelerador.py`): con una imagen por fotograma, PyTorch está limitado por la CPU, porque lanza cientos de kernels pequeños y la GPU espera (~14 ms frente a ~2,5 ms de cómputo real). La red se graba una vez como grafo CUDA y se reproduce en una sola llamada: el detector baja de 11,8 a 4,4 ms. Sin dependencias extra; los resultados son idénticos.
+2. **CUDA Graphs** (`acelerador.py`): con una imagen por fotograma, PyTorch está limitado por la CPU, porque lanza cientos de kernels pequeños y la GPU espera (~14 ms frente a ~2,5 ms de cómputo real). La red se graba una vez como grafo CUDA y se reproduce en una sola llamada: un modelo YOLOv8s baja de 11,8 a 4,4 ms. Sin dependencias extra; los resultados son idénticos.
 3. **FP16** en la GPU y `cudnn.benchmark` para el tamaño fijo de 720p.
 4. **ByteTrack** en vez de BoT-SORT: con la cámara fija, la compensación de movimiento por flujo óptico solo costaba ~4 ms por fotograma.
-5. **Detector de armas cada 2 fotogramas** (`DET_CADA`): la pose va a 30 FPS y las armas a 15 FPS, que para objetos sobra.
+5. **Un solo modelo en la GPU** (pose): sin detector de objetos, menos carga, arranque más rápido y sin falsas alarmas por cubiertos u objetos de la mesa.
 6. **Calentamiento** de los modelos y espera a YAMNet antes de abrir la ventana: no hay tirones al arrancar.
 7. **YAMNet limitado a 2 hilos de CPU** para que no le robe tiempo al bucle de video.
 8. **FPS medidos por segundo completo**, no por fotograma, para que el número del HUD sea estable.
@@ -33,7 +33,6 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 | Capa | Modelo / técnica | Dónde corre | Qué aporta |
 |------|------------------|-------------|------------|
 | Personas + esqueleto | `yolov8s-pose.pt` + tracker ByteTrack | GPU (FP16) | Detecta a cada persona, le asigna un ID y obtiene 17 puntos clave |
-| Objetos peligrosos | `yolov8s.pt` (COCO) | GPU (FP16) | Detecta `knife` (cuchillo), `baseball bat` (bate) y `scissors` (tijeras) |
 | Detección de violencia | Heurística `ViolenceAnalyzer` | — (reglas ligeras) | Combina las señales de abajo y emite una alerta |
 | Detección de voz | **YAMNet** (Google, descargado de Kaggle Models con `kagglehub`) | CPU, en un hilo aparte* | Clasifica el audio del micrófono (521 clases) y dice si hablas |
 | HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio y registro de eventos |
@@ -54,22 +53,21 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 
 | Zona | Qué muestra |
 |------|-------------|
-| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: POSIBLE VIOLENCIA** con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
+| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: VIOLENCIA DETECTADA** con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
 | Arriba centro | **VIGIA AI**, modo **EDGE · 100% LOCAL**, reloj y punto REC parpadeante |
 | Arriba derecha | Telemetría: **FPS**, GPU, latencia de inferencia, VRAM, resolución y número de personas |
 | Centro | Retícula fina, estilo cámara de vigilancia |
 | Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas y alertas |
 | Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en rojo si acaba de golpear |
-| Armas | Esquinas rojas con el nombre del objeto |
 | Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina |
 
 ### Señales de violencia
 
 1. **Golpe rápido**: la muñeca se mueve más rápido que un umbral (por defecto 2.5 alturas de cuerpo por segundo). Se normaliza por el tamaño de la persona, así que da igual lo cerca que estés de la cámara.
-2. **Contacto entre personas**: un golpe rápido mientras las cajas de dos personas se solapan.
-3. **Arma visible**: cuchillo, bate o tijeras en escena.
+2. **Golpe en la cara**: una muñeca rápida que acaba junto a una nariz, la propia o la de otra persona (a menos de ~0,6 anchos de hombros, unos 25 cm). Funciona aunque te golpees tú mismo.
+3. **Contacto entre personas**: un golpe rápido mientras las cajas de dos personas se solapan.
 
-La alerta solo salta con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas) y se mantiene 2 segundos.
+La alerta de golpe rápido solo salta con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas). Un **golpe en la cara** salta al momento, porque dura 1–2 fotogramas. La alerta se mantiene 2 segundos y queda anotada en el **REGISTRO** con la hora y el motivo.
 
 ### Voz (YAMNet)
 
@@ -81,7 +79,7 @@ Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las
 
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
-├── demo_violencia.py    # bucle de tiempo real: YOLOv8s pose + armas en GPU, heurística, registro
+├── demo_violencia.py    # bucle de tiempo real: YOLOv8s pose en GPU, heurística, registro
 ├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
 ├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
@@ -148,9 +146,8 @@ Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `
 |---|---|---|
 | Equipo | Ryzen 5 5600 + RTX 3060 12 GB (170 W) | i7-12700H + RTX 3060 Laptop 6 GB (80–130 W) |
 | Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s con cargador; YOLOv8n sin cargador o si no llega |
-| Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 3 fotogramas (10/s): la GPU de laptop es ~30 % más lenta |
 | Prioridad alta + sin EcoQoS | sí | sí: evita que Windows mande Python a los núcleos de eficiencia del Intel 12ª gen |
-| Sin cargador | — | modo ahorro automático: YOLOv8n y armas 1 de cada 4 fotogramas; el HUD muestra `BATERIA xx% \| AHORRO` |
+| Sin cargador | — | modo ahorro automático con YOLOv8n; el HUD muestra `BATERIA xx% \| AHORRO` |
 
 **Red de seguridad automática:** al arrancar, después de cargar YAMNet, se mide la inferencia real en esa máquina. Si pasa de **16 ms por fotograma** (la mitad del presupuesto de 33 ms a 30 FPS), cambia sola al modelo ligero **YOLOv8n** y lo dice en la consola. El HUD muestra siempre el perfil y el modelo activos. Con `--ligero` se fuerza YOLOv8n desde el principio. La VRAM no es el límite: la demo usa ~0,1 GB.
 
@@ -158,12 +155,12 @@ Resultados en la RTX 3060 de 12 GB (video 720p30 de 10 s, YAMNet activo):
 
 | Comando | Modelo | Calibración | FPS | Fotogramas |
 |---------|--------|-------------|-----|------------|
-| `--ryzen` | YOLOv8s | 6,4 ms | 30,0 | 300/300 |
-| `--intel` | YOLOv8s | 6,8 ms | 30,0 | 300/300 |
-| `--intel --ligero` | YOLOv8n | 4,6 ms | 30,0 | 300/300 |
+| `--ryzen` | YOLOv8s | 5,3 ms | 30,0 | 300/300 |
+| `--intel` | YOLOv8s | 5,9 ms | 30,0 | 300/300 |
+| `--intel` sin cargador (simulado) | YOLOv8n | 4,0 ms | 30,0 | 300/300 |
 | Máquina lenta simulada | cambia sola a YOLOv8n | — | 30,0 | 300/300 |
 
-YOLOv8s mide ~6,5 ms frente a un límite de 16 ms: aunque la laptop fuera más del doble de lenta, seguiría usando YOLOv8s.
+YOLOv8s mide ~6 ms frente a un límite de 16 ms: aunque la laptop fuera más del doble de lenta, seguiría usando YOLOv8s.
 
 | Opción | Por defecto | Descripción |
 |--------|-------------|-------------|
@@ -188,9 +185,8 @@ Cada alerta guarda una captura con el HUD en `alertas/alerta_AAAAMMDD_HHMMSS.jpg
 Funciona. Al arrancar se detecta que la laptop va con batería y entra sola en **modo ahorro**:
 
 - Usa **YOLOv8n** en vez de YOLOv8s: un tercio del cómputo. Sin cargador la GPU de la laptop baja mucho su potencia; así se mantienen los 30 FPS, se calienta menos, hace menos ruido y la batería dura más.
-- Busca armas 1 de cada 4 fotogramas (7,5 veces por segundo).
 - En el HUD sale `ENERGIA: BATERIA xx% | AHORRO` en ámbar (en rojo por debajo del 20 %). Es un dato, no un error.
-- Si la desenchufan en plena demo, baja al momento la búsqueda de armas; el modelo se queda (recargarlo congelaría la imagen unos segundos).
+- Si la desenchufan en plena demo, sigue con YOLOv8s (recargar el modelo congelaría la imagen unos segundos).
 
 Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería del modelo de laptop. Para no quedarte corto:
 
@@ -211,10 +207,10 @@ Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería
 
 ### Cómo hacer la demo delante de los inversores
 
-1. `.\.venv\Scripts\python main.py --intel` (o `--ryzen`) y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~11 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
+1. `.\.venv\Scripts\python main.py --intel` (o `--ryzen`) y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~8 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
 2. Habla bajo y luego fuerte: la barra de sonido sube de verde a amarillo/rojo y aparece **HABLANDO xx%**. Calla: muestra `Silence`.
-3. Lanza unos puñetazos rápidos al aire: tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: POSIBLE VIOLENCIA — golpe rapido**.
-4. Muestra unas tijeras o un cuchillo de cocina: caja roja y **"arma: scissors" / "arma: knife"**.
+3. Date un manotazo rápido en la cara (sin hacerte daño): tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: VIOLENCIA DETECTADA — golpe en la cara**. Si no salta, el golpe fue lento: repítelo más rápido o arranca con `--speed 1.8`.
+4. Lanza unos puñetazos rápidos al aire: **golpe rapido**.
 5. Enseña el **REGISTRO** (abajo derecha) y la carpeta `alertas/` con las capturas de evidencia.
 6. Para una escena de dos personas, usa un video: `--source pelea.mp4`.
 
@@ -260,7 +256,7 @@ Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras
 
 ## Limitaciones (importante para la presentación)
 
-- **No es un modelo de violencia entrenado.** YOLOv8s no trae una clase "violencia"; aquí se infiere con reglas sobre la pose y los objetos. Sirve como demo y como pre-filtro, no como sistema de seguridad en producción.
-- Puede dar falsos positivos (bailar, aplaudir rápido, cocinar con un cuchillo) y falsos negativos (golpes fuera de cámara, oclusiones).
+- **No es un modelo de violencia entrenado.** YOLOv8s no trae una clase "violencia"; aquí se infiere con reglas sobre la pose. Sirve como demo y como pre-filtro, no como sistema de seguridad en producción.
+- Puede dar falsos positivos (bailar, aplaudir rápido, llevarse la mano a la cara muy rápido) y falsos negativos (golpes fuera de cámara, oclusiones).
 - YAMNet dice *si* hay voz, no *qué* se dice ni *quién* habla.
 - **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints) y sumar clases de audio como `Screaming` / `Shout` como señal de violencia.

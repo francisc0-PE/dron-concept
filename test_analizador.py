@@ -16,12 +16,12 @@ def person(pid, wrist_x, box=(0, 0, 100, 200)):
     return pid, np.array(box, float), k
 
 
-def run(step_px, frames=6, weapons=(), extra=None):
+def run(step_px, frames=6, extra=None):
     a = ViolenceAnalyzer()
     alert = False
     for i in range(frames):
         people = [person(1, 10 + i * step_px)] + ([extra] if extra else [])
-        alert, reasons = a.update(i / FPS, people, list(weapons))
+        alert, reasons = a.update(i / FPS, people)
     return alert, reasons, a
 
 
@@ -33,14 +33,41 @@ alert, reasons, a = run(30)
 assert alert and "golpe rapido" in reasons, reasons
 
 # La alerta se apaga tras el tiempo de espera
-assert a.update(10.0, [person(1, 0)], [])[0] is False
+assert a.update(10.0, [person(1, 0)])[0] is False
 
 # Un solo frame rapido no basta (filtro temporal)
 assert run(30, frames=2)[0] is False
 
-# Arma visible, aunque la persona este quieta
-alert, reasons, _ = run(0, weapons=["knife"])
-assert alert and "arma: knife" in reasons, reasons
+
+
+def cara(muneca):
+    """Persona con nariz en (50, 40), hombros de 60 px y la muneca derecha en `muneca`."""
+    pid, box, k = person(1, 0)
+    k[0, :2] = (50, 40)
+    k[5, :2], k[6, :2] = (20, 80), (80, 80)
+    k[9, :2] = k[10, :2] = muneca
+    return pid, box, k
+
+
+def manotazo(desde, hasta, frames=1):
+    """La muneca va de `desde` a `hasta` en `frames` fotogramas. Devuelve (alerta, motivos)."""
+    a = ViolenceAnalyzer()
+    a.update(0.0, [cara(desde)])
+    for i in range(1, frames + 1):
+        x = desde[0] + (hasta[0] - desde[0]) * i / frames
+        y = desde[1] + (hasta[1] - desde[1]) * i / frames
+        alert, reasons = a.update(i / FPS, [cara((x, y))])
+    return alert, reasons, a
+
+
+# Golpe en la propia cara: un solo fotograma rapido basta (alerta inmediata) y sube la amenaza
+alert, reasons, a = manotazo((50, 190), (55, 50))
+assert alert and reasons == ["golpe en la cara"], reasons
+assert a.amenaza() >= 0.5
+# Llevarse la mano a la cara despacio (rascarse, ajustar las gafas): sin alerta
+assert manotazo((50, 190), (55, 50), frames=30)[0] is False
+# Movimiento rapido lejos de la cara en un solo fotograma: sin alerta
+assert manotazo((50, 190), (200, 190))[0] is False
 
 # Golpe rapido con otra persona solapada: contacto
 alert, reasons, _ = run(30, extra=person(2, 50, box=(80, 0, 180, 200)))
@@ -91,10 +118,7 @@ assert set(perfiles.PERFILES) == {"ryzen", "intel"}
 assert perfiles.bateria() is None or 0 <= perfiles.bateria() <= 100
 
 # Nivel de amenaza: 0 sin eventos, sube con eventos y se satura en 1
-a = ViolenceAnalyzer()
-assert a.amenaza() == 0.0
-for i in range(8):
-    a.update(i / FPS, [], ["knife"])
-assert a.amenaza() == 1.0
+assert ViolenceAnalyzer().amenaza() == 0.0
+assert run(30, frames=8)[2].amenaza() == 1.0  # 7 golpes rapidos seguidos
 
 print("OK: todas las pruebas pasaron")

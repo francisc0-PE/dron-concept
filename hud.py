@@ -74,14 +74,6 @@ def dibujar_personas(img, persons, fast):
         _etiqueta(img, f"ID {pid}", lx, ly, col, f)
 
 
-def dibujar_armas(img, cajas):
-    """cajas: [(x1, y1, x2, y2, nombre)]"""
-    f = img.shape[1] / 960
-    for x1, y1, x2, y2, nombre in cajas:
-        _esquinas(img, x1, y1, x2, y2, ALERTA, max(2, round(3 * f)))
-        _etiqueta(img, nombre.upper(), x1, y1 - 4, ALERTA, f)
-
-
 def _barra_sonido(img, x, y, ancho, alto, nivel, f):
     """Barra segmentada: verde (normal), amarilla (fuerte), roja (muy fuerte)."""
     n = 28
@@ -132,10 +124,10 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
     _texto(img, sub, x0 + (pw - _ancho(sub, 0.4 * f)) / 2, m + 42 * f, 0.4 * f, ACENTO)
 
     # Estado + nivel de amenaza (arriba izquierda)
-    titulo = "ALERTA: POSIBLE VIOLENCIA" if alert else "SISTEMA NORMAL"
+    titulo = "ALERTA: VIOLENCIA DETECTADA" if alert else "SISTEMA NORMAL"
     col = ALERTA if alert else OK
     esc = 0.56 * f
-    pw = max(_ancho("ALERTA: POSIBLE VIOLENCIA", esc, 2), _ancho(" | ".join(reasons), 0.44 * f)) + int(50 * f)
+    pw = max(_ancho("ALERTA: VIOLENCIA DETECTADA", esc, 2), _ancho(" | ".join(reasons), 0.44 * f)) + int(50 * f)
     ph = int((96 if alert else 78) * f)
     _panel(img, m, m, m + pw, m + ph, color=(30, 20, 90) if alert else FONDO)
     cv2.circle(img, (m + int(19 * f), m + int(20 * f)), int(6 * f), col, -1, AA)

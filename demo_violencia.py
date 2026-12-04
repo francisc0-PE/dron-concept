@@ -1,8 +1,7 @@
 """Analisis de video en tiempo real con YOLOv8s + OpenCV, inferencia solo en GPU NVIDIA (CUDA, FP16).
 
 - yolov8s-pose.pt: detecta y sigue personas con su esqueleto (17 puntos clave COCO).
-- yolov8s.pt: detecta objetos peligrosos (cuchillo, bate, tijeras).
-- ViolenceAnalyzer: heuristica que combina golpes rapidos, contacto entre personas y armas.
+- ViolenceAnalyzer: heuristica que combina golpes rapidos, golpes en la cara y contacto entre personas.
 
 Se ejecuta desde main.py (orquestador).
 """
@@ -25,9 +24,18 @@ ESQUELETO = [
     (11, 13), (13, 15), (12, 14), (14, 16),
 ]
 
-WEAPONS = {"knife", "baseball bat", "scissors"}
 KP_CONF = 0.5  # confianza minima de un punto clave para usarlo
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
+RADIO_CARA = 0.6  # muneca a menos de 0.6 anchos de hombros (~25 cm) de la nariz = mano en la cara
+
+
+def _escala(kpts, height):
+    """Ancho de hombros (~40 cm en un adulto); si no se ven los hombros, 0.4 de la altura de la caja.
+    El ancho de hombros no cambia si la camara encuadra el cuerpo entero o solo de la cintura arriba."""
+    h = kpts[[5, 6]]
+    if (h[:, 2] > KP_CONF).all():
+        return max(np.linalg.norm(h[0, :2] - h[1, :2]), 1.0)
+    return 0.4 * height
 
 
 def _touch(a, b):
@@ -36,7 +44,7 @@ def _touch(a, b):
 
 
 class ViolenceAnalyzer:
-    """Heuristica de violencia sobre pose + objetos.
+    """Heuristica de violencia sobre la pose.
 
     shortcut: no es un clasificador de acciones entrenado; para produccion entrenar un modelo
     temporal (p. ej. sobre el dataset RWF-2000) y usar esto solo como pre-filtro.
@@ -52,10 +60,11 @@ class ViolenceAnalyzer:
         self.alert_until = -1.0
         self.reasons = []
 
-    def update(self, t, persons, weapons):
-        """persons: [(id, caja xyxy, kpts[17, 3])], weapons: [nombres]. Devuelve (alerta, motivos)."""
-        fast = set()
+    def update(self, t, persons):
+        """persons: [(id, caja xyxy, kpts[17, 3])]. Devuelve (alerta, motivos)."""
+        fast, cara = set(), False
         current = {}
+        narices = [k[NARIZ, :2] for _, _, k in persons if k[NARIZ, 2] > KP_CONF]
         for pid, box, kpts in persons:
             wr = kpts[list(MUNECAS)]  # list(): una tupla indexaria otra dimension
             current[pid] = (t, wr)
@@ -67,23 +76,24 @@ class ViolenceAnalyzer:
             if not (0 < dt <= MAX_GAP_S) or not ok.any():
                 continue
             height = max(box[3] - box[1], 1.0)  # normaliza: da igual lo cerca que estes de la camara
-            speed = np.linalg.norm(wr[ok, :2] - pwr[ok, :2], axis=1).max() / height / dt
-            if speed > self.speed_thr:
+            rapidas = ok & (np.linalg.norm(wr[:, :2] - pwr[:, :2], axis=1) / height / dt > self.speed_thr)
+            if rapidas.any():
                 fast.add(pid)
+                # Golpe en la cara: la muneca rapida acaba junto a una nariz (la propia o la de otra persona).
+                radio = RADIO_CARA * _escala(kpts, height)
+                cara |= any(np.linalg.norm(wr[rapidas, :2] - n, axis=1).min() < radio for n in narices)
         self.prev = current
         self.fast = fast
 
         reasons = []
         if fast:
-            reasons.append("golpe rapido")
+            reasons.append("golpe en la cara" if cara else "golpe rapido")
             if any(_touch(a[1], b[1]) for i, a in enumerate(persons) for b in persons[i + 1:]
                    if a[0] in fast or b[0] in fast):
                 reasons.append("contacto entre personas")
-        if weapons:
-            reasons.append("arma: " + ", ".join(sorted(set(weapons))))
-
-        # Exigir varios eventos en una ventana corta evita falsas alarmas de un solo frame.
-        self.events.append(bool(reasons))
+        # Exigir varios eventos en una ventana corta evita falsas alarmas de un solo frame. Un golpe en la
+        # cara es inequivoco (dura 1-2 fotogramas): cuenta como min_hits eventos y la alerta salta al momento.
+        self.events.extend([bool(reasons)] * (self.min_hits if cara else 1))
         if reasons and sum(self.events) >= self.min_hits:
             self.alert_until = t + self.hold_s
             self.reasons = reasons
@@ -133,22 +143,19 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     gpu = exigir_gpu()
     clave = perfil or perfiles.detectar(gpu)
     pf = perfiles.PERFILES[clave]
-    det_cada = pf["det_cada"]  # el detector de armas corre 1 de cada N fotogramas: libera GPU para la pose
     prioridad = perfiles.modo_rendimiento()
     # GPU 0 en FP16: ~2x mas rapido y la mitad de VRAM (cabe de sobra en 6 GB).
     # ByteTrack en vez de BoT-SORT: la camara esta fija, la compensacion de movimiento solo costaria ~4 ms.
     opts = {"device": 0, "quantize": 16, "conf": conf, "verbose": False}
     opts_pose = {**opts, "persist": True, "tracker": "bytetrack.yaml"}
-    opts_det = {**opts, "classes": None}
     torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p
     vram_total = torch.cuda.get_device_properties(0).total_memory / 2**30
     print(f"GPU {gpu} | perfil {pf['nombre']} ({pf['equipo']}) | prioridad alta: {'si' if prioridad else 'no'}")
     # Sin cargador (p. ej. en un restaurante): modo ahorro automatico para mantener 30 FPS y alargar la bateria.
     nivel = perfiles.bateria()
     if nivel is not None:
-        ligero, det_cada = True, max(det_cada, perfiles.DET_CADA_BATERIA)
-        print(f"Bateria {nivel}%: modo ahorro (YOLOv8n, armas 1 de cada {det_cada} fotogramas). "
-              "Con cargador se usa YOLOv8s.")
+        ligero = True
+        print(f"Bateria {nivel}%: modo ahorro (YOLOv8n). Con cargador se usa YOLOv8s.")
 
     cam = Captura(source, ancho, alto)
     if not cam.ok:
@@ -164,36 +171,31 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     dummy = np.zeros((cam.resolucion[1], cam.resolucion[0], 3), np.uint8)
 
     def preparar(pesos):
-        """Carga los modelos, los calienta, graba el CUDA Graph y mide la inferencia real por fotograma.
+        """Carga el modelo, lo calienta, graba el CUDA Graph y mide la inferencia real por fotograma.
         Todo antes de abrir la ventana: la 1a inferencia compila kernels (~1 s) y el grafo necesita
         el tamano real de entrada."""
-        pose, det = YOLO(pesos[0]), YOLO(pesos[1])  # se descargan solos la primera vez
-        opts_det["classes"] = [i for i, nombre in det.names.items() if nombre in WEAPONS]
+        pose = YOLO(pesos[0])  # se descarga solo la primera vez
         for _ in range(3):
             pose.track(dummy, **opts_pose)
-            det.predict(dummy, **opts_det)
-        acelerado = acelerar(pose) and acelerar(det)
+        acelerado = acelerar(pose)
         for _ in range(3):
             pose.track(dummy, **opts_pose)
-            det.predict(dummy, **opts_det)
         torch.cuda.synchronize()
         t0 = time.perf_counter()
-        for i in range(30):
+        for _ in range(30):
             pose.track(dummy, **opts_pose)
-            if i % det_cada == 0:
-                det.predict(dummy, **opts_det)
         torch.cuda.synchronize()
-        return pose, det, acelerado, (time.perf_counter() - t0) / 30 * 1000
+        return pose, acelerado, (time.perf_counter() - t0) / 30 * 1000
 
     # Red de seguridad: si YOLOv8s no cabe en el presupuesto de 30 FPS en esta maquina, YOLOv8n.
     pesos = perfiles.LIGEROS if ligero else perfiles.NORMALES
-    pose, det, acelerado, ms = preparar(pesos)
+    pose, acelerado, ms = preparar(pesos)
     if ms > perfiles.PRESUPUESTO_MS and not ligero:
         print(f"Inferencia {ms:.1f} ms > {perfiles.PRESUPUESTO_MS:.0f} ms: cambio a YOLOv8n para mantener 30 FPS")
-        del pose, det
+        del pose
         torch.cuda.empty_cache()
         pesos = perfiles.LIGEROS
-        pose, det, acelerado, ms = preparar(pesos)
+        pose, acelerado, ms = preparar(pesos)
     modelo = "YOLOv8n" if pesos == perfiles.LIGEROS else "YOLOv8s"
     print(f"Modelo {modelo} | CUDA Graph: {'activo' if acelerado else 'no disponible'} | "
           f"inferencia medida {ms:.1f} ms (presupuesto {perfiles.PRESUPUESTO_MS:.0f} ms)")
@@ -201,7 +203,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     analyzer = ViolenceAnalyzer(speed_thr=speed)
     eventos = deque(maxlen=5)  # registro de incidentes que se ve en el HUD
     carpeta_alertas = Path("alertas")
-    vistos, armas, alerta_previa = set(), [], False
+    vistos, alerta_previa = set(), False
     tel = {"gpu": gpu, "fps": 0.0, "inf_ms": 0.0, "vram": f"-- / {vram_total:.0f} GB",
            "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0,
            "perfil": pf["nombre"], "modelo": modelo, "bateria": nivel}
@@ -221,9 +223,6 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
 
             t0 = time.perf_counter()
             pr = pose.track(frame, **opts_pose)[0]
-            if cuenta % det_cada == 0:
-                dr = det.predict(frame, **opts_det)[0]
-                armas = [(*b, det.names[int(c)]) for b, c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls)]
             persons = []
             if pr.boxes.id is not None and pr.keypoints is not None:
                 persons = list(zip(pr.boxes.id.int().tolist(),
@@ -231,7 +230,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                                    pr.keypoints.data.cpu().numpy()))
             tel["inf_ms"] = 0.9 * tel["inf_ms"] + 0.1 * (time.perf_counter() - t0) * 1000
 
-            alert, reasons = analyzer.update(t, persons, [a[4] for a in armas])
+            alert, reasons = analyzer.update(t, persons)
             hora = datetime.now().strftime("%H:%M:%S")
             for pid, _, _ in persons:
                 if pid not in vistos:
@@ -239,7 +238,6 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                     eventos.appendleft((hora, f"Persona detectada  ID {pid}", False))
 
             hud.dibujar_personas(frame, persons, analyzer.fast)
-            hud.dibujar_armas(frame, armas)
             tel["personas"] = len(persons)
             tel["amenaza"] = 0.8 * tel["amenaza"] + 0.2 * analyzer.amenaza()
             hud.dibujar_hud(frame, alert, reasons, tel, voz, eventos)
@@ -258,9 +256,6 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                 cuenta, t_fps = 0, ahora
                 tel["vram"] = f"{torch.cuda.memory_reserved(0) / 2**30:.1f} / {vram_total:.0f} GB"
                 tel["bateria"] = perfiles.bateria()
-                # Si se desenchufa en plena demo: menos busquedas de armas al momento (el modelo se queda,
-                # recargarlo congelaria la imagen ~3 s).
-                det_cada = pf["det_cada"] if tel["bateria"] is None else max(pf["det_cada"], perfiles.DET_CADA_BATERIA)
 
             cv2.imshow(win, frame)
             tecla = cv2.waitKey(1) & 0xFF
