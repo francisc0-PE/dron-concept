@@ -1,0 +1,68 @@
+"""Perfiles de hardware: la misma demo ajustada a cada maquina, con red de seguridad automatica.
+
+- ryzen: PC de escritorio (Ryzen 5 5600 + RTX 3060 12 GB, 170 W).
+- intel: laptop (i7-12700H + RTX 3060 Laptop 6 GB, 80-130 W segun el fabricante).
+
+Ambas usan YOLOv8s si les da el tiempo; al arrancar se mide la inferencia real y, si no cabe en el
+presupuesto de un fotograma a 30 FPS, se pasa sola a YOLOv8n (mas ligero). La VRAM no limita:
+la demo usa ~0.1 GB.
+"""
+import ctypes
+import sys
+
+PERFILES = {
+    "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB", "det_cada": 2},
+    # GPU de laptop ~25-35 % mas lenta: las armas se buscan 1 de cada 3 fotogramas (10 veces por segundo).
+    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 3},
+}
+NORMALES = ("yolov8s-pose.pt", "yolov8s.pt")
+LIGEROS = ("yolov8n-pose.pt", "yolov8n.pt")
+# Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
+# el resto queda para HUD (~3 ms), pantalla y margen ante picos.
+PRESUPUESTO_MS = 16.0
+
+
+def detectar(nombre_gpu):
+    """Elige el perfil por el nombre de la GPU: las de portatil se llaman '... Laptop GPU'."""
+    return "intel" if "laptop" in nombre_gpu.lower() else "ryzen"
+
+
+def modo_rendimiento():
+    """Windows: prioridad alta y sin 'EcoQoS'. En Intel 12a gen evita que Windows mande el proceso
+    a los nucleos de eficiencia (E-cores) cuando la ventana pierde el foco. Devuelve True si se aplico."""
+    if sys.platform != "win32":
+        return False
+    try:
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        # Tipos explicitos: un HANDLE es de 64 bits y ctypes lo truncaria a int de 32 (la llamada fallaria).
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        proceso = k.GetCurrentProcess()
+        prioridad = k.SetPriorityClass(proceso, 0x80)  # HIGH_PRIORITY_CLASS
+
+        class _Throttling(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        # ProcessPowerThrottling = 4; ControlMask EXECUTION_SPEED = 1; StateMask 0 = desactivar el ahorro.
+        estado = _Throttling(1, 1, 0)
+        sin_ecoqos = k.SetProcessInformation(proceso, 4, ctypes.byref(estado), ctypes.sizeof(estado))
+        return bool(prioridad and sin_ecoqos)
+    except (AttributeError, OSError):
+        return False
+
+
+class _EstadoEnergia(ctypes.Structure):
+    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+
+
+def en_bateria():
+    """True si un portatil esta desenchufado (en bateria la GPU baja mucho su potencia)."""
+    if sys.platform != "win32":
+        return False
+    e = _EstadoEnergia()
+    return bool(ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(e))) and e.ACLineStatus == 0

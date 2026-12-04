@@ -82,6 +82,7 @@ Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
 ├── demo_violencia.py    # bucle de tiempo real: YOLOv8s pose + armas en GPU, heurística, registro
+├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
 ├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
 ├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, registro)
@@ -121,18 +122,54 @@ Comprueba que PyTorch ve la GPU (debe imprimir `True` y el nombre de la tarjeta)
 .\.venv\Scripts\python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-Los pesos de YOLOv8s y YAMNet se descargan solos la primera vez (necesita internet esa vez). **Ejecútalo una vez en casa antes de la demo** para no depender del wifi de la reunión.
+Descarga **todos** los modelos (YOLOv8s, YOLOv8n de reserva y YAMNet) mientras tengas internet. Después la demo funciona sin conexión:
+
+```powershell
+.\.venv\Scripts\python main.py --preparar
+```
 
 ## Uso
 
-Ejecútalo desde **Windows Terminal / PowerShell normal** (ver "Problemas comunes"):
+Ejecútalo desde **Windows Terminal / PowerShell normal** (ver "Problemas comunes") con el perfil de cada máquina:
 
 ```powershell
-.\.venv\Scripts\python main.py
+.\.venv\Scripts\python main.py --ryzen
 ```
+
+```powershell
+.\.venv\Scripts\python main.py --intel
+```
+
+Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `--intel`.
+
+## Perfiles de hardware
+
+| | `--ryzen` (PC de escritorio) | `--intel` (laptop) |
+|---|---|---|
+| Equipo | Ryzen 5 5600 + RTX 3060 12 GB (170 W) | i7-12700H + RTX 3060 Laptop 6 GB (80–130 W) |
+| Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s (YOLOv8n si no llega) |
+| Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 3 fotogramas (10/s): la GPU de laptop es ~30 % más lenta |
+| Prioridad alta + sin EcoQoS | sí | sí: evita que Windows mande Python a los núcleos de eficiencia del Intel 12ª gen |
+| Aviso de batería | — | en consola y en el HUD (en batería la GPU rinde mucho menos) |
+
+**Red de seguridad automática:** al arrancar, después de cargar YAMNet, se mide la inferencia real en esa máquina. Si pasa de **16 ms por fotograma** (la mitad del presupuesto de 33 ms a 30 FPS), cambia sola al modelo ligero **YOLOv8n** y lo dice en la consola. El HUD muestra siempre el perfil y el modelo activos. Con `--ligero` se fuerza YOLOv8n desde el principio. La VRAM no es el límite: la demo usa ~0,1 GB.
+
+Resultados en la RTX 3060 de 12 GB (video 720p30 de 10 s, YAMNet activo):
+
+| Comando | Modelo | Calibración | FPS | Fotogramas |
+|---------|--------|-------------|-----|------------|
+| `--ryzen` | YOLOv8s | 6,4 ms | 30,0 | 300/300 |
+| `--intel` | YOLOv8s | 6,8 ms | 30,0 | 300/300 |
+| `--intel --ligero` | YOLOv8n | 4,6 ms | 30,0 | 300/300 |
+| Máquina lenta simulada | cambia sola a YOLOv8n | — | 30,0 | 300/300 |
+
+YOLOv8s mide ~6,5 ms frente a un límite de 16 ms: aunque la laptop fuera más del doble de lenta, seguiría usando YOLOv8s.
 
 | Opción | Por defecto | Descripción |
 |--------|-------------|-------------|
+| `--ryzen` / `--intel` | automático | Perfil de la máquina (ver arriba) |
+| `--ligero` | — | Fuerza el modelo ligero YOLOv8n |
+| `--preparar` | — | Descarga todos los modelos y sale (hazlo con internet) |
 | `--source` | `0` | Índice de la webcam (`0`, `1`…) o ruta a un video (`--source pelea.mp4`) |
 | `--conf` | `0.45` | Confianza mínima de detección |
 | `--speed` | `2.5` | Umbral del golpe. Bájalo (ej. `1.8`) si no salta la alerta; súbelo si salta demasiado |
@@ -148,9 +185,18 @@ Cada alerta guarda una captura con el HUD en `alertas/alerta_AAAAMMDD_HHMMSS.jpg
 
 En la laptop: **enchúfala a la corriente** y elige el modo de rendimiento máximo; en batería Windows limita la GPU.
 
+### Checklist del día de la demo (laptop)
+
+1. **Enchufada a la corriente** y en modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
+2. Cierra juegos, OBS, Discord y navegadores pesados.
+3. Haz `--preparar` en casa con internet; en la reunión no hace falta.
+4. Permisos de cámara y micrófono para Python (ver "Problemas comunes").
+5. Ensayo: `.\.venv\Scripts\python main.py --intel`. En consola debe verse `prioridad alta: si`, `Modelo YOLOv8s`, `CUDA Graph: activo` y `Fuente: 1280x720 @ 30 FPS`.
+6. Si ves tirones: `.\.venv\Scripts\python main.py --intel --ligero`.
+
 ### Cómo hacer la demo delante de los inversores
 
-1. `.\.venv\Scripts\python main.py` y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~11 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
+1. `.\.venv\Scripts\python main.py --intel` (o `--ryzen`) y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~11 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
 2. Habla bajo y luego fuerte: la barra de sonido sube de verde a amarillo/rojo y aparece **HABLANDO xx%**. Calla: muestra `Silence`.
 3. Lanza unos puñetazos rápidos al aire: tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: POSIBLE VIOLENCIA — golpe rapido**.
 4. Muestra unas tijeras o un cuchillo de cocina: caja roja y **"arma: scissors" / "arma: knife"**.

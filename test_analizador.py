@@ -78,6 +78,17 @@ eventos = [("22:31:05", "ALERTA  golpe rapido", True), ("22:30:58", "Persona det
 dibujar_hud(img, True, ["golpe rapido"], tel, VozFalsa(), eventos)
 assert img.any()
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel)  # sin voz ni eventos
+# Perfil laptop: nombre largo de GPU y aviso de bateria
+dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [],
+            {**tel, "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU", "perfil": "LAPTOP", "modelo": "YOLOv8n", "bateria": True})
+
+# Perfiles: deteccion por nombre de GPU y llamadas de Windows que no deben romper nada
+import perfiles
+
+assert perfiles.detectar("NVIDIA GeForce RTX 3060 Laptop GPU") == "intel"
+assert perfiles.detectar("NVIDIA GeForce RTX 3060") == "ryzen"
+assert set(perfiles.PERFILES) == {"ryzen", "intel"}
+assert isinstance(perfiles.en_bateria(), bool)
 
 # Nivel de amenaza: 0 sin eventos, sube con eventos y se satura en 1
 a = ViolenceAnalyzer()

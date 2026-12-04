@@ -1,6 +1,10 @@
 """Orquestador de la demo: video (YOLOv8s, GPU NVIDIA) + voz (YAMNet, microfono).
 
-    python main.py                  webcam + microfono
+    python main.py --ryzen          PC de escritorio (R5 5600 + RTX 3060 12 GB)
+    python main.py --intel          laptop (i7-12700H + RTX 3060 Laptop 6 GB)
+    python main.py                  perfil automatico segun la GPU
+    python main.py --intel --ligero forzar el modelo ligero YOLOv8n
+    python main.py --preparar       descargar todos los modelos (hacerlo con internet antes de la demo)
     python main.py --sin-voz        solo video
     python main.py --listar-mics    ver indices de microfonos
     python main.py --test           ejecutar las pruebas
@@ -17,6 +21,15 @@ os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
 def main():
     ap = argparse.ArgumentParser(description="Demo: deteccion de violencia (YOLOv8s) + voz (YAMNet) en tiempo real")
+    maquina = ap.add_mutually_exclusive_group()
+    maquina.add_argument("--ryzen", action="store_const", const="ryzen", dest="perfil",
+                         help="perfil PC de escritorio (Ryzen 5 5600 + RTX 3060 12 GB)")
+    maquina.add_argument("--intel", action="store_const", const="intel", dest="perfil",
+                         help="perfil laptop (i7-12700H + RTX 3060 Laptop 6 GB)")
+    ap.add_argument("--ligero", action="store_true",
+                    help="forzar YOLOv8n (sin flag se usa YOLOv8s y solo se baja a n si no llega a 30 FPS)")
+    ap.add_argument("--preparar", action="store_true",
+                    help="descargar todos los modelos (YOLOv8s, YOLOv8n, YAMNet) y salir")
     ap.add_argument("--source", default="0", help="indice de webcam (0, 1, ...) o ruta a un video")
     ap.add_argument("--conf", type=float, default=0.45, help="confianza minima de deteccion")
     ap.add_argument("--speed", type=float, default=2.5,
@@ -31,6 +44,18 @@ def main():
     if args.test:
         runpy.run_path(str(Path(__file__).with_name("test_analizador.py")), run_name="__main__")
         return
+    if args.preparar:
+        import kagglehub
+        from ultralytics import YOLO
+
+        import perfiles
+        from deteccion_voz import YAMNET_KAGGLE
+
+        for pesos in perfiles.NORMALES + perfiles.LIGEROS:
+            YOLO(pesos)  # descarga si falta
+        kagglehub.model_download(YAMNET_KAGGLE)
+        print("Listo: todos los modelos descargados. La demo ya funciona sin internet.")
+        return
     if args.listar_mics:
         import sounddevice as sd
         print(sd.query_devices())
@@ -41,7 +66,7 @@ def main():
 
     voz = None if args.sin_voz else DetectorVoz(args.mic, args.umbral_voz).start()
     try:
-        run(args.source, args.conf, args.speed, voz)
+        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero)
     finally:
         if voz:
             voz.stop()

@@ -28,7 +28,6 @@ ESQUELETO = [
 WEAPONS = {"knife", "baseball bat", "scissors"}
 KP_CONF = 0.5  # confianza minima de un punto clave para usarlo
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
-DET_CADA = 2  # el detector de armas corre 1 de cada 2 fotogramas: libera GPU para 30 FPS estables
 
 
 def _touch(a, b):
@@ -116,8 +115,9 @@ def exigir_gpu():
     return torch.cuda.get_device_name(0)
 
 
-def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
-    """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) o None."""
+def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, ancho=1280, alto=720):
+    """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) o None.
+    perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n."""
     import threading
     from datetime import datetime
     from pathlib import Path
@@ -126,10 +126,15 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
     from ultralytics import YOLO  # import tardio: los tests no necesitan cargar torch
 
     import hud  # import tardio: hud importa constantes de este modulo
+    import perfiles
     from acelerador import acelerar
     from captura import Captura
 
     gpu = exigir_gpu()
+    clave = perfil or perfiles.detectar(gpu)
+    pf = perfiles.PERFILES[clave]
+    det_cada = pf["det_cada"]  # el detector de armas corre 1 de cada N fotogramas: libera GPU para la pose
+    prioridad = perfiles.modo_rendimiento()
     # GPU 0 en FP16: ~2x mas rapido y la mitad de VRAM (cabe de sobra en 6 GB).
     # ByteTrack en vez de BoT-SORT: la camara esta fija, la compensacion de movimiento solo costaria ~4 ms.
     opts = {"device": 0, "quantize": 16, "conf": conf, "verbose": False}
@@ -137,11 +142,9 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
     opts_det = {**opts, "classes": None}
     torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p
     vram_total = torch.cuda.get_device_properties(0).total_memory / 2**30
-    print(f"Usando GPU {gpu}")
-
-    pose = YOLO("yolov8s-pose.pt")  # se descargan solos la primera vez
-    det = YOLO("yolov8s.pt")
-    opts_det["classes"] = [i for i, n in det.names.items() if n in WEAPONS]
+    print(f"GPU {gpu} | perfil {pf['nombre']} ({pf['equipo']}) | prioridad alta: {'si' if prioridad else 'no'}")
+    if perfiles.en_bateria():
+        print("AVISO: la laptop esta en BATERIA. Enchufala: en bateria la GPU rinde mucho menos.")
 
     cam = Captura(source, ancho, alto)
     if not cam.ok:
@@ -149,28 +152,55 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
         raise SystemExit(f"No se pudo abrir la fuente de video: {source}\n{extra}")
     print(f"Fuente: {cam.resolucion[0]}x{cam.resolucion[1]} @ {cam.fps:.0f} FPS")
 
-    # Calentamiento + CUDA Graph: la 1a inferencia compila kernels (~1 s) y la grabacion del grafo
-    # necesita el tamano real de entrada. Todo antes de abrir la ventana, para que no haya tirones.
-    dummy = np.zeros((cam.resolucion[1], cam.resolucion[0], 3), np.uint8)
-    for _ in range(3):
-        pose.track(dummy, **opts_pose)
-        det.predict(dummy, **opts_det)
-    acelerado = acelerar(pose) and acelerar(det)
-    for _ in range(2):
-        pose.track(dummy, **opts_pose)
-        det.predict(dummy, **opts_det)
-    print("CUDA Graph:", "activo" if acelerado else "no disponible (se usa PyTorch normal)")
-    # Cargar TensorFlow compite por la CPU: se espera a YAMNet para que el video vaya fluido desde el 1er fotograma.
+    # Cargar TensorFlow compite por la CPU: se espera a YAMNet ANTES de calibrar (si no, la medicion sale
+    # inflada y se elegiria el modelo ligero sin necesidad) y para que el video vaya fluido desde el inicio.
     limite = time.perf_counter() + 20
     while voz is not None and voz.estado()[1] == "cargando YAMNet..." and time.perf_counter() < limite:
         time.sleep(0.1)
+    dummy = np.zeros((cam.resolucion[1], cam.resolucion[0], 3), np.uint8)
+
+    def preparar(pesos):
+        """Carga los modelos, los calienta, graba el CUDA Graph y mide la inferencia real por fotograma.
+        Todo antes de abrir la ventana: la 1a inferencia compila kernels (~1 s) y el grafo necesita
+        el tamano real de entrada."""
+        pose, det = YOLO(pesos[0]), YOLO(pesos[1])  # se descargan solos la primera vez
+        opts_det["classes"] = [i for i, nombre in det.names.items() if nombre in WEAPONS]
+        for _ in range(3):
+            pose.track(dummy, **opts_pose)
+            det.predict(dummy, **opts_det)
+        acelerado = acelerar(pose) and acelerar(det)
+        for _ in range(3):
+            pose.track(dummy, **opts_pose)
+            det.predict(dummy, **opts_det)
+        torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        for i in range(30):
+            pose.track(dummy, **opts_pose)
+            if i % det_cada == 0:
+                det.predict(dummy, **opts_det)
+        torch.cuda.synchronize()
+        return pose, det, acelerado, (time.perf_counter() - t0) / 30 * 1000
+
+    # Red de seguridad: si YOLOv8s no cabe en el presupuesto de 30 FPS en esta maquina, YOLOv8n.
+    pesos = perfiles.LIGEROS if ligero else perfiles.NORMALES
+    pose, det, acelerado, ms = preparar(pesos)
+    if ms > perfiles.PRESUPUESTO_MS and not ligero:
+        print(f"Inferencia {ms:.1f} ms > {perfiles.PRESUPUESTO_MS:.0f} ms: cambio a YOLOv8n para mantener 30 FPS")
+        del pose, det
+        torch.cuda.empty_cache()
+        pesos = perfiles.LIGEROS
+        pose, det, acelerado, ms = preparar(pesos)
+    modelo = "YOLOv8n" if pesos == perfiles.LIGEROS else "YOLOv8s"
+    print(f"Modelo {modelo} | CUDA Graph: {'activo' if acelerado else 'no disponible'} | "
+          f"inferencia medida {ms:.1f} ms (presupuesto {perfiles.PRESUPUESTO_MS:.0f} ms)")
 
     analyzer = ViolenceAnalyzer(speed_thr=speed)
     eventos = deque(maxlen=5)  # registro de incidentes que se ve en el HUD
     carpeta_alertas = Path("alertas")
     vistos, armas, alerta_previa = set(), [], False
     tel = {"gpu": gpu, "fps": 0.0, "inf_ms": 0.0, "vram": f"-- / {vram_total:.0f} GB",
-           "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0}
+           "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0,
+           "perfil": pf["nombre"], "modelo": modelo, "bateria": perfiles.en_bateria()}
     cuenta, t_fps, n = 0, time.perf_counter(), 0
     win = "VIGIA AI - Vigilancia autonoma con IA local"
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
@@ -187,7 +217,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
 
             t0 = time.perf_counter()
             pr = pose.track(frame, **opts_pose)[0]
-            if cuenta % DET_CADA == 0:
+            if cuenta % det_cada == 0:
                 dr = det.predict(frame, **opts_det)[0]
                 armas = [(*b, det.names[int(c)]) for b, c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls)]
             persons = []
@@ -223,6 +253,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, ancho=1280, alto=720):
                 tel["fps"] = cuenta / (ahora - t_fps)
                 cuenta, t_fps = 0, ahora
                 tel["vram"] = f"{torch.cuda.memory_reserved(0) / 2**30:.1f} / {vram_total:.0f} GB"
+                tel["bateria"] = perfiles.en_bateria()
 
             cv2.imshow(win, frame)
             tecla = cv2.waitKey(1) & 0xFF

@@ -154,11 +154,14 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
 
     # Telemetria (arriba derecha)
     fps = f"{tel.get('fps', 0):.0f}"
-    filas = [("GPU", tel["gpu"].replace("NVIDIA GeForce ", "")), ("INFERENCIA", f"{tel.get('inf_ms', 0):.0f} ms"),
+    filas = [("PERFIL", tel.get("perfil", "--")), ("GPU", tel["gpu"].replace("NVIDIA GeForce ", "")),
+             ("MODELO", tel.get("modelo", "--")), ("INFERENCIA", f"{tel.get('inf_ms', 0):.0f} ms"),
              ("VRAM", tel.get("vram", "--")), ("VIDEO", tel.get("res", "--")),
              ("PERSONAS", str(tel.get("personas", 0)))]
+    if tel.get("bateria"):
+        filas.append(("ENERGIA", "BATERIA - ENCHUFA"))
     esc = 0.4 * f
-    pw = int(220 * f)
+    pw = max(int(220 * f), max(_ancho(k, esc) + _ancho(v, esc) for k, v in filas) + int(48 * f))
     ph = int((54 + 19 * len(filas)) * f)
     x0 = w - m - pw
     _panel(img, x0, m, w - m, m + ph)
@@ -167,7 +170,7 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
     for i, (k, v) in enumerate(filas):
         yy = m + (64 + 19 * i) * f
         _texto(img, k, x0 + 14 * f, yy, esc, TENUE)
-        _texto(img, v, w - m - 14 * f - _ancho(v, esc), yy, esc, TEXTO)
+        _texto(img, v, w - m - 14 * f - _ancho(v, esc), yy, esc, ALERTA if k == "ENERGIA" else TEXTO)
 
     # Audio (abajo izquierda)
     if voz is not None:
