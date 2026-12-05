@@ -86,6 +86,8 @@ def main():
     try:
         run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero, conf_armas=args.conf_armas,
             merodeo_s=args.merodeo, aglomeracion=args.aglomeracion, informe=not args.sin_informe)
+    except KeyboardInterrupt:  # Ctrl+C: run() ya genero el informe al salir; sin traza de error
+        print("Demo interrumpida.")
     finally:
         if voz:
             voz.stop()

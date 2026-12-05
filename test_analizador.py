@@ -148,17 +148,34 @@ assert secuencia([[cuerpo()]], zona=(300, 0, 400, 100))[0] is False
 # Merodeo: de pie en el mismo sitio merodeo_s segundos -> aviso (ambar), nunca alerta
 a = ViolenceAnalyzer(merodeo_s=1.0)
 assert secuencia([[cuerpo()]] * 20, a=a)[0] is False and a.avisos == []
-assert secuencia([[cuerpo()]] * 35, a=a)[0] is False and a.avisos == ["merodeo ID 1"] and a.ids_aviso == {1}
+assert secuencia([[cuerpo()]] * 35, a=a)[0] is False and a.avisos == ["merodeo"] and a.ids_aviso == {1}
+assert a.autores == {"merodeo": [1]}
 # Corriendo: 15 px por fotograma con una caja de 200 px = 2.25 alturas/s; andando (3 px) no
 a = ViolenceAnalyzer()
-secuencia([[mover(cuerpo(), 15 * i)] for i in range(15)], a=a)
-assert a.avisos == ["persona corriendo ID 1"], a.avisos
+secuencia([[mover(cuerpo(), 15 * i, pid=4)] for i in range(15)], a=a)
+assert a.avisos == ["persona corriendo"] and a.autores == {"persona corriendo": [4]}, (a.avisos, a.autores)
 secuencia([[mover(cuerpo(), 3 * i)] for i in range(15)], a=a)
 assert a.avisos == []
 # Aglomeracion: 3 personas a la vez durante 1 s con umbral 3
 a = ViolenceAnalyzer(aglomeracion=3)
 assert secuencia([[mover(cuerpo(), 120 * i, pid=i + 1) for i in range(3)]] * 35, a=a)[0] is False
-assert a.avisos == ["aglomeracion"], a.avisos
+assert a.avisos == ["aglomeracion"] and a.autores == {"aglomeracion": [1, 2, 3]}, a.avisos
+
+# Autores: cada motivo dice QUIEN lo hizo (Persona n); el audio solo no tiene autor
+a = ViolenceAnalyzer()
+otro = mover(cuerpo(), 300, pid=2)  # Persona 2, lejos y quieta
+secuencia([[cuerpo(), otro], [cuerpo(k9=(90, 110)), otro]], sonidos={"alarma"}, a=a)
+assert a.autores == {"alarma sonando": [], "golpe rapido": [1]}, a.autores
+a = ViolenceAnalyzer()
+secuencia([[cuerpo(), mover(cuerpo(), 300, pid=7)]], [(320, 100, 350, 130, "pistol")], {"disparo"}, a=a)
+assert a.autores["arma de fuego + disparo"] == [7] and a.autores["arma de fuego en mano"] == [7], a.autores
+a = ViolenceAnalyzer()
+secuencia([[cuerpo(), mover(cuerpo(), 300, pid=2)]], zona=(250, 150, 450, 220), a=a)
+assert a.autores == {"intrusion en zona restringida": [2]}, a.autores
+from informe import con_autor, quien
+
+assert quien([]) == "" and quien([3]) == "Persona 3" and quien([1, 2, 3]) == "Personas 1, 2 y 3"
+assert con_autor("patada", {"patada": [2]}) == "patada (Persona 2)" and con_autor("disparo", {}) == "disparo"
 img = np.zeros((240, 320, 3), np.uint8)
 dibujar_zona(img, (10, 10, 200, 200))
 assert img.any()
@@ -206,6 +223,9 @@ VozFalsa.sonidos = lambda self: {"grito": 0.7}
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel, VozFalsa(),
             [("22:31:09", "AVISO  merodeo ID 2", "aviso")], ["merodeo ID 2"])
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel)  # sin voz ni eventos
+# Muchos motivos largos: el detalle se recorta con "+N" y no pasa por debajo del panel central
+dibujar_hud(np.zeros((720, 1280, 3), np.uint8), True, ["intrusion en zona restringida (Personas 1 y 2)",
+            "golpe rapido (Persona 1)", "contacto entre personas (Personas 1 y 2)", "grito"], tel)
 # Perfil laptop: nombre largo de GPU y aviso de bateria
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [],
             {**tel, "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU", "perfil": "LAPTOP", "modelo": "YOLOv8n", "bateria": 15})
@@ -251,13 +271,15 @@ with tempfile.TemporaryDirectory() as tmp:
     cv2.imwrite(foto, np.full((720, 1280, 3), 90, np.uint8))
     ini = datetime.now()
     sesion = {"inicio": ini, "fin": ini + timedelta(minutes=2), "gpu": "RTX", "perfil": "P", "modelos": "M",
-              "fuente": "F", "personas": 1}
-    incs = [{"hora": ini + timedelta(seconds=30), "nivel": "alerta", "motivos": ["arma de fuego + disparo"],
-             "personas": 1, "imagen": foto, "sha256": "0" * 64},
-            {"hora": ini + timedelta(seconds=60), "nivel": "aviso", "motivos": ["merodeo ID 1"],
+              "fuente": "F", "personas": 2, "presencia": {1: [ini, ini + timedelta(seconds=90)], 2: [ini, ini]}}
+    incs = [{"hora": ini + timedelta(seconds=30), "nivel": "alerta", "motivos": ["arma de fuego + disparo", "grito"],
+             "autores": {"arma de fuego + disparo": [1], "grito": []}, "personas": 1, "imagen": foto, "sha256": "0" * 64},
+            {"hora": ini + timedelta(seconds=60), "nivel": "aviso", "motivos": ["merodeo"], "autores": {"merodeo": [1]},
              "personas": 1, "imagen": None, "sha256": ""}]
-    for i, lista in enumerate((incs, [])):
-        ruta = generar_informe(str(Path(tmp) / f"informes/i{i}.pdf"), sesion, lista)
+    # con incidentes y personas; sin incidentes; muchas personas (la tabla pasa de pagina)
+    muchas = {**sesion, "presencia": {p: [ini, ini] for p in range(1, 60)}}
+    for i, (s, lista) in enumerate(((sesion, incs), (sesion, []), (muchas, incs * 5))):
+        ruta = generar_informe(str(Path(tmp) / f"informes/i{i}.pdf"), s, lista)
         assert Path(ruta).read_bytes()[:5] == b"%PDF-"
 
 print("OK: todas las pruebas pasaron")

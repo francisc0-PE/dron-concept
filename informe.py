@@ -29,15 +29,26 @@ FUENTES = {("Texto", ""): "segoeui.ttf", ("Texto", "B"): "seguisb.ttf", ("Fino",
 
 
 def bonito(motivo):
-    """'intrusion en zona restringida' -> 'Intrusión en zona restringida'; 'merodeo ID 3' -> 'Merodeo (ID 3)'."""
+    """'intrusion en zona restringida' -> 'Intrusión en zona restringida'."""
     m = re.sub(r"\b(\w+)\b", lambda w: ACENTOS.get(w.group(1), w.group(1)), motivo)
-    m = re.sub(r" ID (\d+)$", r" (ID \1)", m)
     return m[:1].upper() + m[1:]
 
 
-def tipo(motivo):
-    """Motivo sin el ID de la persona, para agrupar por tipo."""
-    return bonito(re.sub(r" ID \d+$", "", motivo))
+tipo = bonito  # los motivos ya no llevan la persona dentro: el tipo es el propio motivo
+
+
+def quien(ids):
+    """[1] -> 'Persona 1'; [1, 2, 3] -> 'Personas 1, 2 y 3'; [] -> ''."""
+    ids = [str(i) for i in ids]
+    if len(ids) < 2:
+        return f"Persona {ids[0]}" if ids else ""
+    return f"Personas {', '.join(ids[:-1])} y {ids[-1]}"
+
+
+def con_autor(motivo, autores):
+    """'golpe en la cara' + {..: [1]} -> 'golpe en la cara (Persona 1)'. Sin autor (solo audio), tal cual."""
+    q = quien(autores.get(motivo, ()))
+    return f"{motivo} ({q})" if q else motivo
 
 
 def duracion(segundos):
@@ -222,24 +233,97 @@ def _ficha(pdf, n, inc, y):
     pdf.rect(x + 16, y + 5.4, w, 5.4, "F", round_corners=True, corner_radius=2.7)
     pdf.text(x + 18.5, y + 9.2, etiqueta)
     pdf.set_char_spacing(0)
-    pdf.fuente("Texto", 10, "B", TINTA)
-    hora = f"{inc['hora']:%H:%M:%S}"
-    pdf.text(MARGEN + ANCHO_UTIL - 5 - pdf.get_string_width(hora), y + 10, hora)
-    pdf.fuente("Texto", 9.5, "", TINTA)
-    pdf.set_xy(x, y + 14)
-    pdf.multi_cell(70, 4.6, "\n".join(bonito(m) for m in inc["motivos"][:4]))
-    pdf.rotulo(f"Personas en escena: {inc.get('personas', 0)}", x, y + 40, GRIS, 6)
-    pdf.rotulo("Huella SHA-256 de la captura", x, y + 45.5, GRIS, 6)
+    # Fecha (dia/mes/ano) y debajo el momento exacto (hora:minuto:segundo)
+    derecha = MARGEN + ANCHO_UTIL - 5
+    fecha, hora = f"{inc['hora']:%d/%m/%Y}", f"{inc['hora']:%H:%M:%S}"
+    pdf.fuente("Texto", 8, "", GRIS)
+    pdf.text(derecha - pdf.get_string_width(fecha), y + 7.6, fecha)
+    pdf.fuente("Texto", 11, "B", TINTA)
+    pdf.text(derecha - pdf.get_string_width(hora), y + 12.6, hora)
+
+    # Motivos, cada uno con quien lo hizo (en cian); si no cabe en la linea, el autor baja a la siguiente
+    autores = inc.get("autores", {})
+    yy, fila = y + 19.5, 0
+    for motivo, q in ((bonito(m), quien(autores.get(m, ()))) for m in inc["motivos"]):
+        if fila >= 4:
+            break
+        pdf.fuente("Texto", 9.5, "", TINTA)
+        ancho = pdf.get_string_width(motivo)
+        pdf.text(x, yy, motivo)
+        if q:
+            pdf.fuente("Texto", 8.5, "B", ACENTO)
+            if ancho + 3 + pdf.get_string_width(q) > 74:
+                yy, fila = yy + 4.6, fila + 1
+                pdf.text(x + 3, yy, q)
+            else:
+                pdf.text(x + ancho + 3, yy, q)
+        yy, fila = yy + 4.8, fila + 1
+    implicados = sorted({p for ids in autores.values() for p in ids})
+    pdf.rotulo(f"Implicados: {quien(implicados) or 'sin identificar (audio)'}", x, y + 40, GRIS, 6)
+    pdf.fuente("Texto", 6, "", GRIS)
+    pdf.text(x, y + 43, f"Personas en escena: {inc.get('personas', 0)}")
+    pdf.rotulo("Huella SHA-256 de la captura", x, y + 47, GRIS, 6)
     pdf.fuente("Mono", 6, "", GRIS)
     huella = inc.get("sha256") or "no disponible"
-    pdf.text(x, y + 49, huella[:32])
-    pdf.text(x, y + 52, huella[32:])
+    pdf.text(x, y + 50, huella[:32])
+    pdf.text(x, y + 53, huella[32:])
+
+
+def _personas(pdf, presencia, incidentes, y):
+    """Tabla 'Personas identificadas': cuando se vio a cada una y en que incidentes participo."""
+    alto = 27 + 7 * max(len(presencia), 1)
+    if y is None or y > 240 or (y + alto > 272 and alto < 240):  # entera en una pagina si cabe: no partirla
+        pdf.add_page()
+        y = 22
+    pdf.seccion("Personas identificadas", y + 8)
+    cols = ((MARGEN, "Persona"), (MARGEN + 26, "Primera vez"), (MARGEN + 66, "Última vez"),
+            (MARGEN + 106, "En escena"), (MARGEN + 130, "Incidentes"))
+    por_persona = {}
+    for n, inc in enumerate(incidentes, 1):
+        for p in {p for ids in inc.get("autores", {}).values() for p in ids}:
+            por_persona.setdefault(p, []).append(n)
+
+    def cabecera(y):
+        for cx, txt in cols:
+            pdf.rotulo(txt, cx, y, GRIS, 6)
+        return y + 3
+
+    y = cabecera(y + 16)
+    for p, (primera, ultima) in sorted(presencia.items()):
+        if y > 272:
+            pdf.add_page()
+            y = cabecera(30)
+        nums = por_persona.get(p, [])
+        if nums:  # quien participo en incidentes, resaltado
+            pdf.set_fill_color(*SUAVE)
+            pdf.rect(MARGEN, y, ANCHO_UTIL, 6.4, "F")
+            pdf.set_fill_color(*ROJO if any(incidentes[n - 1]["nivel"] == "alerta" for n in nums) else AMBAR)
+            pdf.rect(MARGEN, y, 0.9, 6.4, "F")
+        pdf.fuente("Texto", 8.5, "B", TINTA)
+        pdf.text(MARGEN + 2.5, y + 4.4, f"Persona {p}")
+        pdf.fuente("Texto", 8.5, "", TINTA)
+        pdf.text(cols[1][0], y + 4.4, f"{primera:%d/%m/%Y  %H:%M:%S}")
+        pdf.text(cols[2][0], y + 4.4, f"{ultima:%d/%m/%Y  %H:%M:%S}")
+        pdf.text(cols[3][0], y + 4.4, duracion((ultima - primera).total_seconds()))
+        txt = ", ".join(f"#{n:02d}" for n in nums) or "-"
+        while nums and pdf.get_string_width(txt) > ANCHO_UTIL - 132:
+            nums = nums[:-1]
+            txt = ", ".join(f"#{n:02d}" for n in nums) + "..."
+        pdf.fuente("Texto", 8.5, "B" if nums else "", TINTA if nums else GRIS)
+        pdf.text(cols[4][0], y + 4.4, txt)
+        y += 7
+    if not presencia:
+        pdf.fuente("Texto", 8.5, "", GRIS)
+        pdf.text(MARGEN, y + 4.4, "No se detectó a ninguna persona.")
+        y += 7
+    return y + 4
 
 
 def generar_informe(ruta, sesion, incidentes):
-    """sesion: dict(inicio, fin: datetime, gpu, perfil, modelos, fuente, personas: int).
-    incidentes: [dict(hora: datetime, nivel: 'alerta'|'aviso', motivos: [str], personas: int,
-    imagen: ruta jpg, sha256: str)]. Devuelve la ruta del PDF."""
+    """sesion: dict(inicio, fin: datetime, gpu, perfil, modelos, fuente, personas: int,
+    presencia: {n: [primera, ultima vez vista]} opcional).
+    incidentes: [dict(hora: datetime, nivel: 'alerta'|'aviso', motivos: [str], autores: {motivo: [n]},
+    personas: int, imagen: ruta jpg, sha256: str)]. Devuelve la ruta del PDF."""
     pdf = _Informe(f"VA-{sesion['inicio']:%Y%m%d-%H%M%S}")
     _portada(pdf, sesion, incidentes)
     y = None
@@ -254,6 +338,8 @@ def generar_informe(ruta, sesion, incidentes):
             y = 40
         _ficha(pdf, n, inc, y)
         y += 61
+    if "presencia" in sesion:
+        y = _personas(pdf, sesion["presencia"], incidentes, y)
 
     # Cierre: integridad de la evidencia y alcance de las detecciones
     if y is None or y > 232:
@@ -277,12 +363,14 @@ if __name__ == "__main__":  # informe de ejemplo: python informe.py
     from datetime import timedelta
 
     ahora = datetime.now()
-    ejemplos = [("alerta", ["golpe en la cara", "grito"]), ("aviso", ["merodeo ID 3"]),
-                ("alerta", ["arma de fuego en mano", "disparo"]), ("aviso", ["aglomeracion"]),
-                ("alerta", ["intrusion en zona restringida"])]
-    incs = [{"hora": ahora + timedelta(seconds=40 * i), "nivel": nv, "motivos": mt, "personas": 2,
-             "imagen": None, "sha256": hashlib.sha256(str(i).encode()).hexdigest()} for i, (nv, mt) in enumerate(ejemplos)]
+    ejemplos = [("alerta", {"golpe en la cara": [1], "grito": []}), ("aviso", {"merodeo": [3]}),
+                ("alerta", {"arma de fuego en mano": [2], "arma de fuego + disparo": [2]}),
+                ("aviso", {"aglomeracion": [1, 2, 3]}), ("alerta", {"intrusion en zona restringida": [3]})]
+    incs = [{"hora": ahora + timedelta(seconds=40 * i), "nivel": nv, "motivos": list(au), "autores": au,
+             "personas": 3, "imagen": None, "sha256": hashlib.sha256(str(i).encode()).hexdigest()}
+            for i, (nv, au) in enumerate(ejemplos)]
+    presencia = {p: [ahora + timedelta(seconds=5 * p), ahora + timedelta(minutes=3, seconds=p)] for p in (1, 2, 3)}
     print(generar_informe("informes/informe_ejemplo.pdf",
                           {"inicio": ahora, "fin": ahora + timedelta(minutes=4), "gpu": "NVIDIA GeForce RTX 3060",
                            "perfil": "ESCRITORIO", "modelos": "YOLOv8s-pose + YOLO-World + YAMNet",
-                           "fuente": "Cámara 0 (1280x720 @ 30 FPS)", "personas": 3}, incs))
+                           "fuente": "Cámara 0 (1280x720 @ 30 FPS)", "personas": 3, "presencia": presencia}, incs))

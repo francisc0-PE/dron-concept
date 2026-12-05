@@ -72,7 +72,7 @@ def dibujar_personas(img, persons, fast, avisos=()):
                            ALERTA if es_muneca else TEXTO, -1, AA)
         # Etiqueta sobre la cabeza si se ve la nariz; si no, sobre la caja.
         lx, ly = (k[NARIZ, 0] - 25 * f, k[NARIZ, 1] - 45 * f) if k[NARIZ, 2] > KP_CONF else (x1, y1 - 4)
-        _etiqueta(img, f"ID {pid}", lx, ly, col, f)
+        _etiqueta(img, f"PERSONA {pid}", lx, ly, col, f)
 
 
 def dibujar_armas(img, cajas):
@@ -154,7 +154,14 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=(), avisos=()):
     titulo = ("ALERTA: VIOLENCIA DETECTADA" if violencia else "ALERTA DE SEGURIDAD") if alert else \
         "AVISO" if aviso else "SISTEMA NORMAL"
     col = ALERTA if alert else AMBAR if aviso else OK
-    detalle = " | ".join(reasons if alert else avisos)
+    motivos = list(reasons if alert else avisos)
+    detalle = " | ".join(motivos)
+    # Sin invadir el panel central: si no cabe, los primeros motivos y "+N" (el resto va al REGISTRO y al PDF)
+    limite = x0 - 2 * m - 50 * f
+    for k in range(len(motivos) - 1, 0, -1):
+        if _ancho(detalle, 0.44 * f) <= limite:
+            break
+        detalle = " | ".join(motivos[:k]) + f"  +{len(motivos) - k}"
     esc = 0.56 * f
     pw = max(_ancho("ALERTA: VIOLENCIA DETECTADA", esc, 2), _ancho(detalle, 0.44 * f)) + int(50 * f)
     ph = int((96 if alert or aviso else 78) * f)

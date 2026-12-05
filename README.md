@@ -68,7 +68,7 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 | Arriba derecha | Telemetría: **FPS**, GPU, latencia de inferencia, VRAM, resolución y número de personas |
 | Centro | Retícula fina, estilo cámara de vigilancia |
 | Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas, alertas (rojo) y avisos (ámbar) |
-| Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en ámbar si tiene un aviso (merodeo, corriendo); en rojo si acaba de golpear |
+| Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta **PERSONA n** (numeradas 1, 2, 3… en orden de aparición; el mismo número sale en el registro y en el informe). En cian; en ámbar si tiene un aviso (merodeo, corriendo); en rojo si acaba de golpear |
 | Armas | Esquinas con etiqueta: **ARMA DE FUEGO** en rojo, **ARMA BLANCA** en ámbar |
 | Zona | Rectángulo rojo translúcido **ZONA RESTRINGIDA**, dibujado con el ratón |
 | Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina; un sonido de peligro se muestra en grande (**DISPARO 87%**) |
@@ -109,10 +109,11 @@ Golpe rápido y patada saltan con **3 o más eventos en los últimos 10 fotogram
 
 ### Informe PDF de incidentes y evidencias
 
-Al cerrar la demo (**q**) se genera `informes/informe_AAAAMMDD_HHMMSS.pdf` y se abre solo:
+Durante la demo solo se guardan las capturas; el informe se genera **al terminar**, sea con **q**/**ESC**, cerrando la ventana del video, con **Ctrl+C** en la consola o si el programa falla. Se guarda en `informes/informe_AAAAMMDD_HHMMSS.pdf` y se abre solo. (Cerrar la ventana negra de la consola con la X mata el proceso sin informe: no lo hagas.)
 
 - **Portada**: referencia del informe, duración, número de alertas, avisos y personas, datos de la sesión (GPU, perfil, modelos, fuente), **línea de tiempo** con cada incidente y **incidentes por tipo**.
-- **Una ficha por incidente**: captura con el HUD, número, nivel (ALERTA / AVISO), hora, motivos, personas en escena y la **huella SHA-256** de la captura (prueba que la imagen guardada en `alertas/` no se ha modificado).
+- **Una ficha por incidente**: captura con el HUD, número, nivel (ALERTA / AVISO), **fecha (dd/mm/aaaa) y hora exacta (hh:mm:ss)**, cada motivo con **quién lo hizo** (p. ej. *Golpe en la cara — Persona 1*, *Contacto entre personas — Personas 1 y 2*), implicados, personas en escena y la **huella SHA-256** de la captura (prueba que la imagen guardada en `alertas/` no se ha modificado). Los sonidos solos (alarma, rotura, disparo sin arma a la vista) no tienen autor.
+- **Personas identificadas**: tabla con cada persona, cuándo se la vio por primera y última vez, cuánto tiempo estuvo en escena y en qué incidentes participó.
 - Cierre con la nota de integridad y alcance (las detecciones son automáticas y deben revisarse por una persona).
 
 Ejemplo sin cámara: `.\.venv\Scripts\python informe.py`. Para no generarlo: `--sin-informe`.
@@ -288,7 +289,7 @@ Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería
 6. Muestra una pistola de juguete o un cuchillo de cocina: caja roja **ARMA DE FUEGO** o ámbar **ARMA BLANCA**. Cógela con la mano: **arma de fuego en mano**.
 7. **Zona restringida**: arrastra con el ratón un rectángulo sobre el suelo a un lado. Camina hasta él: **ALERTA DE SEGURIDAD — intrusión en zona restringida**. Pulsa **z** para borrarla.
 8. **Sonidos**: pon en el móvil (cerca del micro) un disparo, una sirena o un cristal rompiéndose: **disparo**, **alarma sonando**, **rotura de cristales**. Con la pistola de juguete en la mano y el disparo: **arma de fuego + disparo**. Un grito solo da un **AVISO** ámbar; un grito con un puñetazo al aire, alerta al momento.
-9. **Merodeo**: arranca con `--merodeo 10` y quédate quieto de pie (cuerpo entero en cámara) 10 segundos: aviso ámbar **merodeo (ID n)**. Cruza la imagen corriendo: **persona corriendo**.
+9. **Merodeo**: arranca con `--merodeo 10` y quédate quieto de pie (cuerpo entero en cámara) 10 segundos: aviso ámbar **merodeo (Persona n)**. Cruza la imagen corriendo: **persona corriendo**.
 10. Enseña el **REGISTRO** (abajo derecha), pulsa **q** y se abre el **informe PDF** con todos los incidentes, sus capturas y su huella SHA-256.
 11. Para una escena de dos personas, una caída o una aglomeración, usa un video: `--source pelea.mp4`.
 
@@ -341,5 +342,6 @@ Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras
 - **El detector de armas es de vocabulario abierto, no entrenado con armas reales en cámaras de seguridad.** Funciona mejor con el arma bien visible y cerca; puede confundir objetos oscuros y alargados (móvil, mando, grapadora) y fallar con armas pequeñas o tapadas por la mano. Ajusta `--conf-armas` en el ensayo. Para producción: entrenar con un dataset de armas (pistolas y cuchillos en CCTV).
 - YAMNet dice *si* hay voz, no *qué* se dice ni *quién* habla.
 - **Sonidos:** YAMNet es un clasificador general. Un portazo, una palmada fuerte o un globo pueden sonar a disparo, y una sirena que pasa por la calle cuenta como alarma (en un casino de policía, cuidado con las sirenas de fuera). Ensaya en la sala y, si hace falta, sube el umbral de esa categoría en `SONIDOS` (`deteccion_voz.py`).
+- **Numeración de personas:** el tracker no reconoce caras. Si alguien sale de la imagen (o queda tapado más de ~1 s) y vuelve, recibe un número nuevo (Persona 1 vuelve como Persona 4). El informe dice qué número hizo qué; quién es esa persona lo confirma un humano con la captura.
 - **Merodeo** solo cuenta a personas de pie con las piernas visibles; con la cámara de la laptop a la altura de la mesa, ponte lo bastante lejos para que se vea el cuerpo entero.
 - **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints).
