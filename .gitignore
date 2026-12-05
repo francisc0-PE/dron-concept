@@ -19,8 +19,9 @@ env/
 *.mov
 *.mkv
 
-# Pesos de modelos (YOLO se descarga solo con --preparar; yamnet.npz SI va en el repo)
+# Pesos de modelos (YOLO se descarga solo con --preparar; armas.pt y yamnet.npz SI van en el repo)
 *.pt
+!armas.pt
 *.engine
 *.onnx
 *.torchscript

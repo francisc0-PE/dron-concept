@@ -8,8 +8,14 @@ vez y luego la reproduce con una sola llamada, asi la inferencia cuesta casi sol
 Requisito: tamano de entrada fijo (720p -> 384x640 tras el letterbox de Ultralytics). Si llega
 otro tamano, se usa la red normal.
 """
+import threading
+
 import torch
 from torch.utils._pytree import tree_map
+
+# Mientras se graba un CUDA Graph ningun otro hilo puede usar la GPU (la grabacion fallaria).
+# YAMNet, que corre en la GPU desde su propio hilo, toma este mismo cerrojo en cada inferencia.
+CERROJO_GPU = threading.Lock()
 
 
 class GrafoCUDA(torch.nn.Module):
@@ -29,6 +35,10 @@ class GrafoCUDA(torch.nn.Module):
         return tree_map(lambda t: t.clone() if isinstance(t, torch.Tensor) else t, self.salida)
 
     def _grabar(self, x):
+        with CERROJO_GPU:
+            self._grabar_sin_cerrojo(x)
+
+    def _grabar_sin_cerrojo(self, x):
         self.entrada = x.clone()
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
@@ -49,5 +59,8 @@ def acelerar(modelo_yolo):
     red = getattr(backend, "model", None)
     if not isinstance(red, torch.nn.Module) or isinstance(red, GrafoCUDA):
         return False
+    if isinstance(getattr(red, "txt_feats", None), torch.Tensor):
+        # YOLO-World guarda sus clases de texto fuera de los buffers: se quedan en CPU y el grafo no admite copias CPU->GPU.
+        red.txt_feats = red.txt_feats.to(next(red.parameters()).device)
     backend.model = GrafoCUDA(red)
     return True

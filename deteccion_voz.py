@@ -2,7 +2,7 @@
 
 YAMNet clasifica audio en 521 clases (AudioSet). Aqui se usa para saber si alguien habla.
 Ademas mide el volumen (dBFS) para la barra de sonido del HUD.
-Corre en un hilo aparte (en CPU: es un modelo muy ligero) para no frenar el video.
+Corre en la GPU desde un hilo aparte para no frenar el video (~1 ms cada 0.5 s).
 
 YAMNet esta portado a PyTorch (clase Yamnet) con los pesos oficiales exportados a yamnet.npz: da los
 mismos resultados que el original de TensorFlow sin instalar TensorFlow (~1.5 GB menos).
@@ -49,7 +49,7 @@ def _same(x, k, s):
 class Yamnet:
     """YAMNet en PyTorch: log-mel 64 bandas (STFT 25 ms / 10 ms) + MobileNet v1 + 521 salidas sigmoide."""
 
-    def __init__(self, dispositivo="cpu"):
+    def __init__(self, dispositivo="cuda"):
         import torch
 
         self.torch, self.dispositivo = torch, dispositivo
@@ -78,7 +78,9 @@ class Yamnet:
         """audio: N_YAMNET muestras float32 a 16 kHz. Devuelve la probabilidad de cada clase (521,)."""
         torch = self.torch
         F = torch.nn.functional
-        with torch.inference_mode():
+        from acelerador import CERROJO_GPU
+
+        with CERROJO_GPU, torch.inference_mode():
             x = torch.from_numpy(np.asarray(audio, np.float32)).to(self.dispositivo)
             espectro = torch.fft.rfft(x.unfold(0, 400, 160) * self.ventana, n=512).abs()
             x = torch.log(espectro @ self.mel + 0.001)[None, None]  # log-mel [1, 1, 96, 64]
@@ -115,12 +117,11 @@ class DetectorVoz:
     def _bucle(self):
         try:
             import sounddevice as sd
-            import torch
 
-            # En CPU y no en GPU: la GPU graba CUDA Graphs al arrancar y otro hilo usandola a la vez
-            # romperia la grabacion. YAMNet es diminuto: 2 hilos bastan y no le roban CPU al video.
-            torch.set_num_threads(2)
-            modelo = Yamnet("cpu")
+            from acelerador import CERROJO_GPU
+
+            with CERROJO_GPU:  # la subida de pesos a la GPU tampoco puede coincidir con una grabacion
+                modelo = Yamnet("cuda")
             nombres = modelo.nombres
             buf = np.zeros(N_YAMNET, np.float32)  # ultimo ~1 s de audio
             with sd.InputStream(samplerate=SR, channels=1, dtype="float32", device=self.mic) as stream:

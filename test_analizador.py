@@ -3,7 +3,7 @@ import numpy as np
 
 from demo_violencia import ViolenceAnalyzer
 from deteccion_voz import es_voz, nivel_audio
-from hud import dibujar_hud, dibujar_personas
+from hud import dibujar_armas, dibujar_hud, dibujar_personas
 
 FPS = 30
 
@@ -79,6 +79,52 @@ assert a.update(5.0 + 1 / FPS, [cara((200, 190))])[0] is False
 # Movimiento rapido lejos de la cara en un solo fotograma: sin alerta
 assert manotazo((50, 190), (200, 190))[0] is False
 
+
+
+def cuerpo(**puntos):
+    """Persona de pie (caja 200 px): nariz arriba, munecas a la altura de la cadera. puntos: {indice: (x, y)}."""
+    k = np.zeros((17, 3))
+    k[:, 2] = 0.9
+    base = {0: (50, 20), 5: (30, 50), 6: (70, 50), 9: (30, 110), 10: (70, 110), 11: (35, 110), 12: (65, 110),
+            13: (35, 150), 14: (65, 150), 15: (35, 195), 16: (65, 195)}
+    for i, xy in {**base, **{int(i[1:]): v for i, v in puntos.items()}}.items():
+        k[i, :2] = xy
+    return 1, np.array((0, 0, 100, 200), float), k
+
+
+def secuencia(frames, armas=()):
+    """frames: lista de personas por fotograma (a 30 FPS). Devuelve (alerta, motivos) del ultimo."""
+    a = ViolenceAnalyzer()
+    for i, gente in enumerate(frames):
+        alert, reasons = a.update(i / FPS, gente, list(armas))
+    return alert, reasons
+
+
+# De pie y quieto 2 s: nada
+assert secuencia([[cuerpo()]] * 60)[0] is False
+# Manos arriba: salta al pasar 1 s sostenido, no antes
+arriba = cuerpo(k9=(30, 5), k10=(70, 5))
+assert secuencia([[arriba]] * 20)[0] is False
+alert, reasons = secuencia([[arriba]] * 35)
+assert alert and reasons == ["manos arriba"], reasons
+# Persona en el suelo (torso horizontal) 1 s
+tumbado = cuerpo(k5=(20, 180), k6=(20, 160), k11=(90, 185), k12=(90, 165))
+alert, reasons = secuencia([[tumbado]] * 35)
+assert alert and "persona en el suelo" in reasons, reasons
+# Patada: tobillo rapido que sube por encima de la otra rodilla (3 de 5 fotogramas por encima)
+patada = [[cuerpo()]] + [[cuerpo(k15=(35 + 25 * i, 195 - 30 * i))] for i in range(1, 6)]
+alert, reasons = secuencia(patada)
+assert alert and "patada" in reasons, reasons
+# Andar: tobillo que se mueve rapido pero bajo (no sube de la rodilla): sin alerta
+andar = [[cuerpo(k15=(35 + 25 * (i % 2), 195))] for i in range(6)]
+assert secuencia(andar)[0] is False
+# Arma confirmada: visible -> alerta inmediata; con una muneca dentro de la caja -> "en mano"
+assert secuencia([[cuerpo()]], [(200, 0, 260, 40, "knife")]) == (True, ["arma blanca"])
+assert secuencia([[cuerpo()]], [(20, 100, 50, 130, "pistol")]) == (True, ["arma de fuego en mano"])
+img = np.zeros((240, 320, 3), np.uint8)
+dibujar_armas(img, [(20, 100, 50, 130, "pistol"), (200, 0, 260, 40, "machete")])
+assert img.any()
+
 # Golpe rapido con otra persona solapada: contacto
 alert, reasons, _ = run(30, extra=person(2, 50, box=(80, 0, 180, 200)))
 assert alert and "contacto entre personas" in reasons, reasons
@@ -131,12 +177,20 @@ assert perfiles.bateria() is None or 0 <= perfiles.bateria() <= 100
 assert ViolenceAnalyzer().amenaza() == 0.0
 assert run(30, frames=8)[2].amenaza() == 1.0  # 7 golpes rapidos seguidos
 
-# YAMNet en PyTorch da lo mismo que el original de TensorFlow (referencia guardada en yamnet.npz)
+# YAMNet en PyTorch (GPU) da lo mismo que el original de TensorFlow (referencia guardada en yamnet.npz).
+# Tolerancia 1e-3: la GPU usa TF32 en las convoluciones (diferencia real ~3e-4, invisible en la demo).
 from pathlib import Path
 
 from deteccion_voz import Yamnet
 
 ref = np.load(Path(__file__).with_name("yamnet.npz"))
-assert np.abs(Yamnet("cpu")(ref["ref_audio"]) - ref["ref_scores"]).max() < 1e-4
+assert np.abs(Yamnet("cuda")(ref["ref_audio"]) - ref["ref_scores"]).max() < 1e-3
+
+# lap.py (sustituto en NumPy del tracker): pareja optima y sin pareja lo que supera el limite
+import lap
+
+x, y = lap.lapjv(np.array([[0.9, 0.1], [0.2, 0.8], [0.95, 0.97]]), cost_limit=0.5, return_cost=False)
+assert x.tolist() == [1, 0, -1] and y.tolist() == [1, 0], (x, y)
+assert lap.lapjv(np.zeros((0, 3)), cost_limit=0.5, return_cost=False)[1].tolist() == [-1, -1, -1]
 
 print("OK: todas las pruebas pasaron")

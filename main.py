@@ -5,6 +5,7 @@
     python main.py                  perfil automatico segun la GPU
     python main.py --intel --ligero forzar el modelo ligero YOLOv8n
     python main.py --preparar       descargar todos los modelos (hacerlo con internet antes de la demo)
+    python main.py --conf-armas 0.5 menos sensible a armas (si confunde objetos con armas)
     python main.py --sin-voz        solo video
     python main.py --listar-mics    ver indices de microfonos
     python main.py --test           ejecutar las pruebas
@@ -42,6 +43,8 @@ def main():
     ap.add_argument("--conf", type=float, default=0.45, help="confianza minima de deteccion")
     ap.add_argument("--speed", type=float, default=2.5,
                     help="umbral de velocidad de muneca (alturas de cuerpo/seg); bajalo si no salta")
+    ap.add_argument("--conf-armas", type=float, default=0.35,
+                    help="confianza minima del detector de armas; subela si confunde objetos con armas")
     ap.add_argument("--sin-voz", action="store_true", help="no usar el microfono")
     ap.add_argument("--mic", type=int, default=None, help="indice del microfono (ver --listar-mics)")
     ap.add_argument("--umbral-voz", type=float, default=0.3, help="probabilidad minima para decir que hablas")
@@ -71,7 +74,7 @@ def main():
 
     voz = None if args.sin_voz else DetectorVoz(args.mic, args.umbral_voz).start()
     try:
-        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero)
+        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero, conf_armas=args.conf_armas)
     finally:
         if voz:
             voz.stop()

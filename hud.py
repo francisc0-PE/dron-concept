@@ -5,7 +5,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from demo_violencia import ESQUELETO, KP_CONF, MUNECAS, NARIZ
+from demo_violencia import ESQUELETO, KP_CONF, MUNECAS, NARIZ, tipo_arma
 
 # Colores BGR
 ACENTO = (255, 200, 40)  # cian: personas
@@ -72,6 +72,16 @@ def dibujar_personas(img, persons, fast):
         # Etiqueta sobre la cabeza si se ve la nariz; si no, sobre la caja.
         lx, ly = (k[NARIZ, 0] - 25 * f, k[NARIZ, 1] - 45 * f) if k[NARIZ, 2] > KP_CONF else (x1, y1 - 4)
         _etiqueta(img, f"ID {pid}", lx, ly, col, f)
+
+
+def dibujar_armas(img, cajas):
+    """cajas: [(x1, y1, x2, y2, nombre)]. Arma de fuego en rojo, arma blanca en ambar."""
+    f = img.shape[1] / 960
+    for x1, y1, x2, y2, nombre in cajas:
+        tipo = tipo_arma(nombre)
+        col = ALERTA if tipo == "arma de fuego" else AMBAR
+        _esquinas(img, x1, y1, x2, y2, col, max(2, round(3 * f)))
+        _etiqueta(img, tipo.upper(), x1, y1 - 4, col, f)
 
 
 def _barra_sonido(img, x, y, ancho, alto, nivel, f):
