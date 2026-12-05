@@ -10,6 +10,8 @@ from datetime import datetime
 
 from fpdf import FPDF
 
+from demo_violencia import quien
+
 # Paleta (RGB): sobria, con el cian de la marca y rojo / ambar solo para la gravedad.
 TINTA = (14, 23, 38)
 GRIS = (112, 120, 132)
@@ -34,21 +36,6 @@ def bonito(motivo):
     return m[:1].upper() + m[1:]
 
 
-tipo = bonito  # los motivos ya no llevan la persona dentro: el tipo es el propio motivo
-
-
-def quien(ids):
-    """[1] -> 'Persona 1'; [1, 2, 3] -> 'Personas 1, 2 y 3'; [] -> ''."""
-    ids = [str(i) for i in ids]
-    if len(ids) < 2:
-        return f"Persona {ids[0]}" if ids else ""
-    return f"Personas {', '.join(ids[:-1])} y {ids[-1]}"
-
-
-def con_autor(motivo, autores):
-    """'golpe en la cara' + {..: [1]} -> 'golpe en la cara (Persona 1)'. Sin autor (solo audio), tal cual."""
-    q = quien(autores.get(motivo, ()))
-    return f"{motivo} ({q})" if q else motivo
 
 
 def duracion(segundos):
@@ -192,7 +179,7 @@ def _portada(pdf, sesion, incidentes):
     conteo = {}
     for inc in incidentes:
         for m in inc["motivos"]:
-            clave = (tipo(m), inc["nivel"])
+            clave = (bonito(m), inc["nivel"])
             conteo[clave] = conteo.get(clave, 0) + 1
     if not conteo:
         pdf.fuente("Fino", 13, "", GRIS)

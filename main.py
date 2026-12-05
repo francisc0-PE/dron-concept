@@ -70,7 +70,7 @@ def main():
 
         import perfiles
 
-        for pesos in perfiles.NORMALES + perfiles.LIGEROS:
+        for pesos in (perfiles.NORMAL, perfiles.LIGERO):
             YOLO(pesos)  # descarga si falta
         print("Listo: todos los modelos descargados. La demo ya funciona sin internet.")
         return

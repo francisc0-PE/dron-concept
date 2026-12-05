@@ -15,7 +15,8 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 | FPS | 25 (y ~1 FPS con YAMNet cargando) | **30,0** (300 de 300 fotogramas) |
 | Inferencia por fotograma | 26 ms | **~11 ms** (pose + armas) |
 | VRAM usada por la demo | — | **~0,3 GB** (cabe de sobra en 6 GB) |
-| Dibujo del HUD | — | ~2,6 ms |
+| Dibujo del HUD (con personas y zona) | ~4,3 ms | **~1,6 ms** |
+| Fotograma completo en CPU+GPU (sin esperar a la cámara) | 13,2 ms | **~10,3 ms** (máximo teórico ~98 FPS) |
 
 ### Cómo se consigue (arquitectura de tiempo real)
 
@@ -27,6 +28,8 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 6. **Calentamiento** de los modelos y espera a YAMNet antes de abrir la ventana: no hay tirones al arrancar.
 7. **YAMNet en la GPU** desde su propio hilo (~1 ms cada 0,5 s). Un cerrojo (`CERROJO_GPU`) evita que coincida con la grabación de los CUDA Graphs al arrancar.
 8. **FPS medidos por segundo completo**, no por fotograma, para que el número del HUD sea estable.
+9. **Fondos de los paneles reutilizados** (hud.py): la imagen de color de cada panel semitransparente se crea una vez y se guarda; mezclarla cuesta ~0,02 ms. La zona restringida pasó de 2 ms a 0,2 ms.
+10. **Capturas y huellas SHA-256 en hilos**: guardar la evidencia no frena el video; el PDF se genera solo al salir.
 
 ## Qué hace
 
@@ -57,7 +60,7 @@ Si cambias los nombres, actualiza también `FUEGO` y `BLANCAS` en `demo_violenci
 11-12 caderas, 13-14 rodillas, 15-16 tobillos
 ```
 
-El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **muñecas** (`MUNECAS = (9, 10)`) van resaltadas en rojo porque son las que miden los golpes; el ID de cada persona se coloca sobre la **nariz** (`NARIZ = 0`).
+El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **muñecas** (`MUNECAS = [9, 10]`) van resaltadas en rojo porque son las que miden los golpes; el ID de cada persona se coloca sobre la **nariz** (`NARIZ = 0`).
 
 ### HUD
 
@@ -128,14 +131,14 @@ Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las
 
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
-├── demo_violencia.py    # bucle de tiempo real: pose + armas en GPU, patrones, registro
+├── demo_violencia.py    # bucle de tiempo real: pose + armas en GPU, patrones, Incidentes (registro + evidencias), EditorZona
 ├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
 ├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
 ├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, zona, registro)
 ├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch): voz y sonidos de peligro
 ├── informe.py           # informe PDF de incidentes y evidencias (fpdf2)
-└── test_analizador.py   # pruebas (patrones, armas, audio, zona, HUD, YAMNet, informe) sin cámara
+└── test_analizador.py   # pruebas (patrones, armas, audio, zona, HUD, YAMNet, incidentes, informe) sin cámara
 armas.pt             # detector de armas YOLO-World (25 MB, AGPL-3.0 de Ultralytics)
 yamnet.npz           # pesos de YAMNet (15 MB, Apache 2.0)
 lap.py               # sustituto en NumPy de la librería lap del tracker (ver "Problemas comunes")
@@ -147,7 +150,7 @@ requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV,
 
 ## Requisitos
 
-- Windows 10/11 con **GPU NVIDIA** (probado con RTX 3060 de 12 GB; la RTX 3060 Laptop de 6 GB va sobrada: la demo usa ~1 GB de VRAM).
+- Windows 10/11 con **GPU NVIDIA** (probado con RTX 3060 de 12 GB; la RTX 3060 Laptop de 6 GB va sobrada: la demo usa ~0,3 GB de VRAM).
 - **Driver NVIDIA 560 o superior** (CUDA 12.6). Actualízalo desde la NVIDIA App si hace falta.
 - **Python 3.13** de [python.org](https://www.python.org/downloads/) (marca *"Add python.exe to PATH"* al instalar). Mejor que el de la Microsoft Store, que da problemas de permisos con la cámara y el micrófono.
 - **~5 GB libres** en disco e **internet solo para instalar** (~3 GB de descarga). Después funciona sin conexión.
@@ -192,6 +195,7 @@ La carpeta `.venv` ocupa **~4,5 GB** y casi todo es **PyTorch con CUDA (~4 GB)**
 - Ya se recortó lo que sobraba: sin TensorFlow (−1,5 GB) y sin el detector de armas.
 - `--no-cache-dir` evita que pip guarde además otra copia de las descargas (otros ~3 GB).
 - **No copies ni comprimas el `.venv` para pasarlo a otro PC.** Un entorno virtual guarda rutas de la máquina donde se creó (usuario, versión de Python) y en otro PC no arranca. Además, los archivos de CUDA ya están comprimidos: un ZIP apenas baja de tamaño. Lo correcto es instalar en cada PC con `instalar.bat`.
+- Se midió qué más se podía comprimir y **no compensa**: rmas.pt ya está en FP16; pasar YAMNet a FP16 ahorraría ~7 MB (de ~4,6 GB) perdiendo precisión; recortar DLL de PyTorch ahorraría ~400 MB como mucho con riesgo de romper CUDA. Las capturas del PDF van a resolución completa porque son evidencia.
 - Para borrarlo todo después de la demo, basta con eliminar la carpeta del proyecto.
 
 ## Uso

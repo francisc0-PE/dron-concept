@@ -172,7 +172,7 @@ assert a.autores["arma de fuego + disparo"] == [7] and a.autores["arma de fuego 
 a = ViolenceAnalyzer()
 secuencia([[cuerpo(), mover(cuerpo(), 300, pid=2)]], zona=(250, 150, 450, 220), a=a)
 assert a.autores == {"intrusion en zona restringida": [2]}, a.autores
-from informe import con_autor, quien
+from demo_violencia import con_autor, quien
 
 assert quien([]) == "" and quien([3]) == "Persona 3" and quien([1, 2, 3]) == "Personas 1, 2 y 3"
 assert con_autor("patada", {"patada": [2]}) == "patada (Persona 2)" and con_autor("disparo", {}) == "disparo"
@@ -281,5 +281,47 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, (s, lista) in enumerate(((sesion, incs), (sesion, []), (muchas, incs * 5))):
         ruta = generar_informe(str(Path(tmp) / f"informes/i{i}.pdf"), s, lista)
         assert Path(ruta).read_bytes()[:5] == b"%PDF-"
+
+# Incidentes: un incidente por (motivo, persona) nuevo, aviso que reaparece tras 3 s, captura + SHA-256
+import hashlib
+from types import SimpleNamespace
+
+from demo_violencia import EditorZona, Incidentes
+
+with tempfile.TemporaryDirectory() as tmp:
+    inc, img, ahora = Incidentes(Path(tmp) / "alertas"), np.zeros((48, 64, 3), np.uint8), datetime.now()
+    golpe = SimpleNamespace(reasons=["golpe rapido"], avisos=[], autores={"golpe rapido": [1]})
+    merodeo = SimpleNamespace(reasons=[], avisos=["merodeo"], autores={"merodeo": [2]})
+    def paso(a, alerta, n, t):  # cada fotograma con su propio momento (y su propio JPG)
+        inc.actualizar(a, alerta, img, n, t, ahora + timedelta(seconds=t))
+
+    paso(golpe, True, 2, 0.0)
+    paso(golpe, True, 2, 0.1)  # la misma alerta sigue: no se repite
+    golpe.autores = {"golpe rapido": [1, 3]}
+    paso(golpe, True, 3, 0.2)  # otra persona en la misma alerta: nuevo
+    for t in (1.0, 2.0, 3.5, 5.0):  # visto seguido (huecos < 3 s): un solo aviso
+        paso(merodeo, False, 2, t)
+    paso(merodeo, False, 2, 20.0)  # reaparece tras >3 s sin verse: nuevo
+    lista = inc.cerrar()
+    assert [(i["nivel"], i["autores"]) for i in lista] == [
+        ("alerta", {"golpe rapido": [1]}), ("alerta", {"golpe rapido": [3]}),
+        ("aviso", {"merodeo": [2]}), ("aviso", {"merodeo": [2]})], lista
+    for i in lista:
+        assert hashlib.sha256(Path(i["imagen"]).read_bytes()).hexdigest() == i["sha256"]
+    assert inc.eventos[0][1:] == ("AVISO  merodeo (Persona 2)", "aviso")
+
+# EditorZona: arrastrar crea la zona (ordenada), un clic suelto no
+z = EditorZona()
+z(cv2.EVENT_LBUTTONDOWN, 300, 200)
+z(cv2.EVENT_MOUSEMOVE, 100, 50)
+assert z.provisional == (100, 50, 300, 200) and z.zona is None
+z(cv2.EVENT_LBUTTONUP, 100, 50)
+assert z.zona == (100, 50, 300, 200) and z.provisional is None
+z(cv2.EVENT_LBUTTONDOWN, 10, 10)
+z(cv2.EVENT_LBUTTONUP, 15, 12)
+assert z.zona == (100, 50, 300, 200)
+
+assert perfiles.det_cada(perfiles.PERFILES["ryzen"], None) == 2
+assert perfiles.det_cada(perfiles.PERFILES["intel"], 50) == perfiles.DET_CADA_BATERIA
 
 print("OK: todas las pruebas pasaron")

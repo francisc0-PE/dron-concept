@@ -5,7 +5,7 @@
 
 Ambas usan YOLOv8s si les da el tiempo; al arrancar se mide la inferencia real y, si no cabe en el
 presupuesto de un fotograma a 30 FPS, se pasa sola a YOLOv8n (mas ligero). Sin cargador se usa
-YOLOv8n directamente (modo ahorro). La VRAM no limita: la demo usa ~0.1 GB.
+YOLOv8n directamente (modo ahorro). La VRAM no limita: la demo usa ~0.3 GB.
 """
 import ctypes
 import sys
@@ -15,14 +15,18 @@ PERFILES = {
     # GPU de laptop ~25-35 % mas lenta: las armas se buscan 1 de cada 3 fotogramas (10 veces por segundo).
     "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 3},
 }
-NORMALES = ("yolov8s-pose.pt",)
-LIGEROS = ("yolov8n-pose.pt",)
+NORMAL, LIGERO = "yolov8s-pose.pt", "yolov8n-pose.pt"  # pesos de pose (se descargan con --preparar)
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
-# el resto queda para HUD (~3 ms), pantalla y margen ante picos.
+# el resto queda para HUD (~1 ms), pantalla y margen ante picos.
 PRESUPUESTO_MS = 16.0
 # En bateria: YOLOv8n y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
 # cargador y el modelo ligero gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
 DET_CADA_BATERIA = 4
+
+
+def det_cada(perfil, nivel_bateria):
+    """Cada cuantos fotogramas se buscan armas: el del perfil, y al menos DET_CADA_BATERIA sin cargador."""
+    return perfil["det_cada"] if nivel_bateria is None else max(perfil["det_cada"], DET_CADA_BATERIA)
 
 
 def detectar(nombre_gpu):
