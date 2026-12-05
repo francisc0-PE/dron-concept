@@ -2,7 +2,7 @@
 
 Prueba de concepto del sistema de percepción para **vigilancia con IA que se ejecuta 100% en local (edge)**: sin nube, sin conexión y con latencia de milisegundos.
 
-Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **YOLOv8s** y **OpenCV** para detectar **patrones de violencia** y **armas de fuego y armas blancas**, mientras **YAMNet** escucha el micrófono para saber si estás **hablando**.
+Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **YOLOv8s** y **OpenCV** para detectar **patrones de violencia**, **armas de fuego y armas blancas**, **intrusión en una zona restringida**, **merodeo**, **aglomeración** y **personas corriendo**, mientras **YAMNet** escucha el micrófono: **disparos, gritos, alarmas, rotura de cristales, golpes** y voz. Al cerrar genera un **informe PDF de incidentes con las capturas de evidencia**.
 
 **Toda la IA corre solo en GPU NVIDIA (CUDA)**: esqueleto, detector de armas y YAMNet, a **1280×720 y 30 FPS estables**. Si no hay GPU, el programa se detiene con un aviso en vez de ir lento en CPU. En la CPU solo queda lo que no es IA: leer la cámara y el micrófono, dibujar el HUD y emparejar IDs del tracker.
 
@@ -34,10 +34,11 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 |------|------------------|-------------|------------|
 | Personas + esqueleto | `yolov8s-pose.pt` + tracker ByteTrack | GPU (FP16) | Detecta a cada persona, le asigna un ID y obtiene 17 puntos clave |
 | Armas de fuego y blancas | `armas.pt`: **YOLO-World** (vocabulario abierto)** | GPU (FP16) | Detecta pistola, revólver, rifle, escopeta, cuchillo, machete y daga |
-| Patrones de violencia | `ViolenceAnalyzer` | — (reglas ligeras) | Combina pose y armas en los patrones de abajo y emite una alerta |
-| Detección de voz | **YAMNet** (Google), portado a PyTorch* | GPU, en un hilo aparte | Clasifica el audio del micrófono (521 clases) y dice si hablas |
-| HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio y registro de eventos |
-| Evidencia | OpenCV | Hilo aparte | Guarda una captura en `alertas/` al inicio de cada alerta |
+| Patrones | `ViolenceAnalyzer` | — (reglas ligeras) | Combina pose, armas, zona y audio en los patrones de abajo: **alerta** (rojo) o **aviso** (ámbar) |
+| Audio | **YAMNet** (Google), portado a PyTorch* | GPU, en un hilo aparte | Clasifica el audio del micrófono (521 clases): voz, disparos, gritos, alarmas, rotura, golpes |
+| HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio, zona y registro de eventos |
+| Evidencia | OpenCV + SHA-256 | Hilo aparte | Guarda una captura en `alertas/` por cada incidente, con su huella SHA-256 |
+| Informe | **fpdf2** (`informe.py`) | Al salir | PDF con resumen, línea de tiempo, incidentes por tipo y una ficha por incidente con su captura |
 
 \* YAMNet se publica para TensorFlow, que ocupaba 1,5 GB solo para este modelo. Sus pesos oficiales están exportados a `yamnet.npz` (15 MB, va en el repo) y la red está reescrita en PyTorch (`deteccion_voz.py`, clase `Yamnet`). Da los mismos resultados que el original (diferencia máxima 0,0000004; lo comprueba `--test`). En la GPU la diferencia sube a ~0,0003 por la precisión TF32, invisible en la demo. YAMNet es de Google con licencia Apache 2.0.
 
@@ -62,14 +63,15 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 
 | Zona | Qué muestra |
 |------|-------------|
-| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL** o punto rojo **ALERTA: VIOLENCIA DETECTADA** con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
+| Arriba izquierda | Estado: punto verde **SISTEMA NORMAL**, punto ámbar **AVISO** (merodeo, aglomeración, alguien corriendo, grito o golpe sin violencia visible) o punto rojo **ALERTA: VIOLENCIA DETECTADA** / **ALERTA DE SEGURIDAD** (armas, disparo, alarma, rotura, intrusión) con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
 | Arriba centro | **VIGIA AI**, modo **EDGE · 100% LOCAL**, reloj y punto REC parpadeante |
 | Arriba derecha | Telemetría: **FPS**, GPU, latencia de inferencia, VRAM, resolución y número de personas |
 | Centro | Retícula fina, estilo cámara de vigilancia |
-| Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas y alertas |
-| Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en rojo si acaba de golpear |
+| Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas, alertas (rojo) y avisos (ámbar) |
+| Personas | Esquinas de caja (en vez de rectángulo completo), esqueleto fino y etiqueta `ID n`. En cian; en ámbar si tiene un aviso (merodeo, corriendo); en rojo si acaba de golpear |
 | Armas | Esquinas con etiqueta: **ARMA DE FUEGO** en rojo, **ARMA BLANCA** en ámbar |
-| Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina |
+| Zona | Rectángulo rojo translúcido **ZONA RESTRINGIDA**, dibujado con el ratón |
+| Abajo izquierda | Panel **AUDIO YAMNet**: barra de sonido, dB y **HABLANDO xx%** o el sonido que domina; un sonido de peligro se muestra en grande (**DISPARO 87%**) |
 
 ### Patrones de violencia
 
@@ -83,8 +85,37 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 6. **Persona en el suelo** (caída o agresión): el torso, de hombros a caderas, a más de 60° de la vertical durante **1 segundo** seguido.
 7. **Arma de fuego / arma blanca**: el detector la ve en **dos pasadas seguidas** (un falso positivo de un solo fotograma no cuenta).
 8. **Arma en mano**: una muñeca dentro de la caja del arma. Es la señal más fuerte: combina pose y objeto.
+9. **Intrusión en zona restringida**: los pies de una persona (tobillos, o el borde de abajo de su caja si no se ven) dentro de la zona dibujada con el ratón.
 
-Golpe rápido y patada saltan con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas). Los patrones ya confirmados (golpe en la cara, armas, manos arriba, persona en el suelo) saltan al momento. La alerta se mantiene 2 segundos y queda anotada en el **REGISTRO** con la hora y el motivo. Tras cada alerta el contador interno vuelve a cero: retirar la mano o moverse después no la vuelve a disparar, otra alerta necesita un golpe nuevo.
+**Avisos (ámbar):** no son violencia, pero merecen atención. Se anotan en el registro y en el informe; nunca ponen la pantalla en rojo.
+
+- **Merodeo**: una persona de pie sin salir de un radio pequeño (¾ de su altura) durante `--merodeo` segundos (30 por defecto).
+- **Persona corriendo**: el centro del cuerpo avanza más de 1,5 alturas por segundo durante ~0,5 s.
+- **Aglomeración**: `--aglomeracion` personas o más a la vez (5 por defecto) durante 1 segundo.
+
+**Sonidos de peligro (YAMNet):**
+
+| Sonido | Clases de YAMNet | Efecto |
+|--------|------------------|--------|
+| Disparo | Gunshot, Machine gun, Fusillade, Explosion… | **Alerta** "disparo"; con un arma de fuego a la vista, **"arma de fuego + disparo"** (imagen + sonido) |
+| Rotura | Shatter, Smash/crash, Breaking | **Alerta** "rotura de cristales" |
+| Alarma | Alarm, Siren, Fire alarm, Car alarm… | **Alerta** "alarma sonando" |
+| Grito | Screaming, Shout, Yell | Con violencia visible, la **refuerza** y la alerta salta al momento; solo, es un **aviso** |
+| Golpe | Slap, Whack, Thump | Igual que el grito |
+
+Cada sonido tiene su umbral de probabilidad y cuenta durante 1,5 s después de oírse, para coincidir con lo que se ve.
+
+Golpe rápido y patada saltan con **3 o más eventos en los últimos 10 fotogramas** (evita falsas alarmas). Los patrones ya confirmados (golpe en la cara, armas, sonidos, manos arriba, persona en el suelo, intrusión, golpe + grito) saltan al momento. La alerta se mantiene 2 segundos y queda anotada en el **REGISTRO** con la hora y el motivo. Tras cada alerta el contador interno vuelve a cero: retirar la mano o moverse después no la vuelve a disparar, otra alerta necesita un golpe nuevo.
+
+### Informe PDF de incidentes y evidencias
+
+Al cerrar la demo (**q**) se genera `informes/informe_AAAAMMDD_HHMMSS.pdf` y se abre solo:
+
+- **Portada**: referencia del informe, duración, número de alertas, avisos y personas, datos de la sesión (GPU, perfil, modelos, fuente), **línea de tiempo** con cada incidente y **incidentes por tipo**.
+- **Una ficha por incidente**: captura con el HUD, número, nivel (ALERTA / AVISO), hora, motivos, personas en escena y la **huella SHA-256** de la captura (prueba que la imagen guardada en `alertas/` no se ha modificado).
+- Cierre con la nota de integridad y alcance (las detecciones son automáticas y deben revisarse por una persona).
+
+Ejemplo sin cámara: `.\.venv\Scripts\python informe.py`. Para no generarlo: `--sin-informe`.
 
 ### Voz (YAMNet)
 
@@ -100,15 +131,16 @@ main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plan
 ├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
 ├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
-├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, registro)
-├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch) en un hilo
-└── test_analizador.py   # pruebas (patrones, armas, HUD, barra de sonido, YAMNet) sin cámara
+├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, zona, registro)
+├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch): voz y sonidos de peligro
+├── informe.py           # informe PDF de incidentes y evidencias (fpdf2)
+└── test_analizador.py   # pruebas (patrones, armas, audio, zona, HUD, YAMNet, informe) sin cámara
 armas.pt             # detector de armas YOLO-World (25 MB, AGPL-3.0 de Ultralytics)
 yamnet.npz           # pesos de YAMNet (15 MB, Apache 2.0)
 lap.py               # sustituto en NumPy de la librería lap del tracker (ver "Problemas comunes")
 instalar.bat         # instalación de un clic en un PC nuevo
-requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV, sounddevice)
-.gitignore           # excluye .venv, pesos .pt de YOLO, videos, cachés y alertas/
+requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV, sounddevice, fpdf2)
+.gitignore           # excluye .venv, pesos .pt de YOLO, videos, cachés, alertas/ e informes/
 .gitattributes       # instalar.bat con saltos de línea de Windows
 ```
 
@@ -207,15 +239,18 @@ Pose y armas miden ~7–9 ms frente a un límite de 16 ms: aunque la laptop fuer
 | `--conf` | `0.45` | Confianza mínima de detección de personas |
 | `--conf-armas` | `0.35` | Confianza mínima del detector de armas. Súbela (ej. `0.5`) si confunde objetos (un móvil, una grapadora) con armas; bájala si no ve un arma real |
 | `--speed` | `2.5` | Umbral del golpe. Bájalo (ej. `1.8`) si no salta la alerta; súbelo si salta demasiado |
-| `--sin-voz` | — | Desactiva el micrófono / YAMNet |
+| `--merodeo` | `30` | Segundos de pie en el mismo sitio para el aviso de merodeo (pon `10` para enseñarlo en la demo) |
+| `--aglomeracion` | `5` | Personas a la vez para el aviso de aglomeración |
+| `--sin-informe` | — | No genera el informe PDF al salir |
+| `--sin-voz` | — | Desactiva el micrófono / YAMNet (y con él disparos, gritos, alarmas y roturas) |
 | `--mic` | predeterminado | Índice del micrófono |
 | `--listar-mics` | — | Muestra los micrófonos disponibles y sale |
 | `--umbral-voz` | `0.3` | Probabilidad mínima para considerar que hablas |
 | `--test` | — | Ejecuta las pruebas y sale |
 
-Teclas: **f** pantalla completa · **q** o **ESC** salir (o cerrar la ventana).
+Teclas y ratón: **arrastra con el ratón** sobre el video para marcar la **zona restringida** · **z** la borra · **f** pantalla completa · **q** o **ESC** salir (o cerrar la ventana) y generar el informe.
 
-Cada alerta guarda una captura con el HUD en `alertas/alerta_AAAAMMDD_HHMMSS.jpg`, como registro de evidencias.
+Cada incidente guarda una captura con el HUD en `alertas/` (`alerta_…jpg` o `aviso_…jpg`) y entra en el informe PDF.
 
 ### Sin cargador (restaurante, sala sin enchufe)
 
@@ -251,8 +286,11 @@ Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería
 4. Lanza unos puñetazos rápidos al aire: **golpe rapido**. Una patada alta: **patada**.
 5. Levanta las dos manos por encima de la cabeza y aguanta 1 segundo: **manos arriba**.
 6. Muestra una pistola de juguete o un cuchillo de cocina: caja roja **ARMA DE FUEGO** o ámbar **ARMA BLANCA**. Cógela con la mano: **arma de fuego en mano**.
-7. Enseña el **REGISTRO** (abajo derecha) y la carpeta `alertas/` con las capturas de evidencia.
-8. Para una escena de dos personas o una caída, usa un video: `--source pelea.mp4`.
+7. **Zona restringida**: arrastra con el ratón un rectángulo sobre el suelo a un lado. Camina hasta él: **ALERTA DE SEGURIDAD — intrusión en zona restringida**. Pulsa **z** para borrarla.
+8. **Sonidos**: pon en el móvil (cerca del micro) un disparo, una sirena o un cristal rompiéndose: **disparo**, **alarma sonando**, **rotura de cristales**. Con la pistola de juguete en la mano y el disparo: **arma de fuego + disparo**. Un grito solo da un **AVISO** ámbar; un grito con un puñetazo al aire, alerta al momento.
+9. **Merodeo**: arranca con `--merodeo 10` y quédate quieto de pie (cuerpo entero en cámara) 10 segundos: aviso ámbar **merodeo (ID n)**. Cruza la imagen corriendo: **persona corriendo**.
+10. Enseña el **REGISTRO** (abajo derecha), pulsa **q** y se abre el **informe PDF** con todos los incidentes, sus capturas y su huella SHA-256.
+11. Para una escena de dos personas, una caída o una aglomeración, usa un video: `--source pelea.mp4`.
 
 ## Problemas comunes
 
@@ -302,4 +340,6 @@ Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras
 - Puede dar falsos positivos (bailar, aplaudir rápido, llevarse la mano a la cara muy rápido) y falsos negativos (golpes fuera de cámara, oclusiones).
 - **El detector de armas es de vocabulario abierto, no entrenado con armas reales en cámaras de seguridad.** Funciona mejor con el arma bien visible y cerca; puede confundir objetos oscuros y alargados (móvil, mando, grapadora) y fallar con armas pequeñas o tapadas por la mano. Ajusta `--conf-armas` en el ensayo. Para producción: entrenar con un dataset de armas (pistolas y cuchillos en CCTV).
 - YAMNet dice *si* hay voz, no *qué* se dice ni *quién* habla.
-- **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints) y sumar clases de audio como `Screaming` / `Shout` como señal de violencia.
+- **Sonidos:** YAMNet es un clasificador general. Un portazo, una palmada fuerte o un globo pueden sonar a disparo, y una sirena que pasa por la calle cuenta como alarma (en un casino de policía, cuidado con las sirenas de fuera). Ensaya en la sala y, si hace falta, sube el umbral de esa categoría en `SONIDOS` (`deteccion_voz.py`).
+- **Merodeo** solo cuenta a personas de pie con las piernas visibles; con la cámara de la laptop a la altura de la mesa, ponte lo bastante lejos para que se vea el cuerpo entero.
+- **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints).

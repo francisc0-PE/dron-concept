@@ -54,11 +54,12 @@ def _etiqueta(img, s, x, y, color, f):
     _texto(img, s, x + 5 * f, y - 5 * f, esc, FONDO)
 
 
-def dibujar_personas(img, persons, fast):
+def dibujar_personas(img, persons, fast, avisos=()):
+    """fast: ids que acaban de golpear (rojo); avisos: ids con un aviso, merodeo o corriendo (ambar)."""
     f = img.shape[1] / 960
     g = max(1, round(2 * f))
     for pid, box, k in persons:
-        col = ALERTA if pid in fast else ACENTO
+        col = ALERTA if pid in fast else AMBAR if pid in avisos else ACENTO
         x1, y1, x2, y2 = map(int, box)
         _esquinas(img, x1, y1, x2, y2, col, g)
         for a, b in ESQUELETO:
@@ -82,6 +83,18 @@ def dibujar_armas(img, cajas):
         col = ALERTA if tipo == "arma de fuego" else AMBAR
         _esquinas(img, x1, y1, x2, y2, col, max(2, round(3 * f)))
         _etiqueta(img, tipo.upper(), x1, y1 - 4, col, f)
+
+
+def dibujar_zona(img, zona, provisional=False):
+    """Zona restringida: rojo translucido con borde y rotulo. provisional: mientras se arrastra con el raton."""
+    if zona is None:
+        return
+    f = img.shape[1] / 960
+    x1, y1, x2, y2 = map(int, zona)
+    if not provisional:
+        _panel(img, x1, y1, x2, y2, alpha=0.18, color=ALERTA)
+    cv2.rectangle(img, (x1, y1), (x2, y2), ALERTA, max(1, round(2 * f)), AA)
+    _etiqueta(img, "ZONA RESTRINGIDA", x1, y1 + int(18 * f), ALERTA, f)
 
 
 def _barra_sonido(img, x, y, ancho, alto, nivel, f):
@@ -115,9 +128,10 @@ def _reticula(img, f):
     cv2.circle(img, (cx, cy), 1, TENUE, -1, AA)
 
 
-def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
+def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=(), avisos=()):
     """tel: dict con gpu, fps, inf_ms, vram, res, personas, amenaza (0..1).
-    eventos: [(hora, texto, es_alerta)] del mas nuevo al mas viejo."""
+    eventos: [(hora, texto, nivel)] del mas nuevo al mas viejo; nivel True = alerta, "aviso" o False.
+    avisos: motivos de nivel aviso (ambar) cuando no hay alerta."""
     h, w = img.shape[:2]
     f = w / 960
     m = int(16 * f)  # margen
@@ -134,18 +148,23 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
     _texto(img, sub, x0 + (pw - _ancho(sub, 0.4 * f)) / 2, m + 42 * f, 0.4 * f, ACENTO)
 
     # Estado + nivel de amenaza (arriba izquierda)
-    titulo = "ALERTA: VIOLENCIA DETECTADA" if alert else "SISTEMA NORMAL"
-    col = ALERTA if alert else OK
+    # Tres niveles: SISTEMA NORMAL (verde), AVISO (ambar) y ALERTA (rojo).
+    aviso = not alert and bool(avisos)
+    violencia = any(m.startswith(("golpe", "patada", "contacto")) for m in reasons)
+    titulo = ("ALERTA: VIOLENCIA DETECTADA" if violencia else "ALERTA DE SEGURIDAD") if alert else \
+        "AVISO" if aviso else "SISTEMA NORMAL"
+    col = ALERTA if alert else AMBAR if aviso else OK
+    detalle = " | ".join(reasons if alert else avisos)
     esc = 0.56 * f
-    pw = max(_ancho("ALERTA: VIOLENCIA DETECTADA", esc, 2), _ancho(" | ".join(reasons), 0.44 * f)) + int(50 * f)
-    ph = int((96 if alert else 78) * f)
-    _panel(img, m, m, m + pw, m + ph, color=(30, 20, 90) if alert else FONDO)
+    pw = max(_ancho("ALERTA: VIOLENCIA DETECTADA", esc, 2), _ancho(detalle, 0.44 * f)) + int(50 * f)
+    ph = int((96 if alert or aviso else 78) * f)
+    _panel(img, m, m, m + pw, m + ph, color=(30, 20, 90) if alert else (10, 45, 70) if aviso else FONDO)
     cv2.circle(img, (m + int(19 * f), m + int(20 * f)), int(6 * f), col, -1, AA)
     _texto(img, titulo, m + 34 * f, m + 27 * f, esc, TEXTO, 2)
     y = m + 27 * f
-    if alert:
+    if alert or aviso:
         y += 22 * f
-        _texto(img, " | ".join(reasons), m + 34 * f, y, 0.44 * f, (200, 200, 255))
+        _texto(img, detalle, m + 34 * f, y, 0.44 * f, (200, 200, 255) if alert else (170, 225, 255))
     amenaza = tel.get("amenaza", 0.0)
     _texto(img, "NIVEL DE AMENAZA", m + 14 * f, y + 24 * f, 0.38 * f, TENUE)
     pct = f"{amenaza:.0%}"
@@ -185,7 +204,12 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
         db = f"{-60 + 60 * nivel:5.0f} dB"
         _texto(img, db, x0 + pw - 14 * f - _ancho(db, 0.4 * f), y0 + 22 * f, 0.4 * f, TENUE)
         _barra_sonido(img, x0 + 14 * f, y0 + 32 * f, pw - 28 * f, 12 * f, nivel, f)
-        if hablando:
+        peligro = getattr(voz, "sonidos", dict)()  # {categoria: prob} de disparos, gritos, alarmas...
+        if peligro:
+            cat, pp = max(peligro.items(), key=lambda kv: kv[1])
+            _texto(img, f"{cat.upper()}  {pp:.0%}", x0 + 14 * f, y0 + 66 * f, 0.52 * f,
+                   AMBAR if cat in ("grito", "golpe") else ALERTA, 2)
+        elif hablando:
             _texto(img, f"HABLANDO  {p:.0%}", x0 + 14 * f, y0 + 66 * f, 0.52 * f, AMBAR, 2)
         else:
             _texto(img, etiqueta[:32], x0 + 14 * f, y0 + 66 * f, 0.48 * f, TEXTO)
@@ -199,10 +223,10 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=()):
         x0, y0 = w - m - pw, h - m - ph
         _panel(img, x0, y0, w - m, h - m)
         _texto(img, "REGISTRO", x0 + 14 * f, y0 + 22 * f, 0.4 * f, TENUE)
-        for i, (hora, texto, es_alerta) in enumerate(eventos):
+        for i, (hora, texto, nivel) in enumerate(eventos):
             yy = y0 + (42 + 18 * i) * f
             _texto(img, hora, x0 + 14 * f, yy, esc, TENUE)
-            _texto(img, texto[:34], x0 + 82 * f, yy, esc, ALERTA if es_alerta else TEXTO)
+            _texto(img, texto[:34], x0 + 82 * f, yy, esc, AMBAR if nivel == "aviso" else ALERTA if nivel else TEXTO)
 
-    ayuda = "q salir  |  f pantalla completa"
+    ayuda = "q salir  |  f pantalla completa  |  arrastra con el raton: zona restringida  |  z borrar zona"
     _texto(img, ayuda, (w - _ancho(ayuda, 0.36 * f)) / 2, h - m, 0.36 * f, TENUE)

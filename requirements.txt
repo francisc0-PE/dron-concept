@@ -10,3 +10,6 @@ opencv-python>=4.8
 
 # Audio: microfono. YAMNet corre con PyTorch (pesos en yamnet.npz), sin TensorFlow.
 sounddevice>=0.5
+
+# Informe PDF de incidentes (Python puro)
+fpdf2>=2.7

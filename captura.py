@@ -52,7 +52,8 @@ class Captura:
         if self.ok and not self._hilo.is_alive() and not self._fin:
             self._hilo.start()
         with self._cond:
-            self._cond.wait_for(lambda: self._n > ultimo_n or self._fin, timeout=2.0)
+            # El primer fotograma puede tardar varios segundos (webcam o decodificador arrancando).
+            self._cond.wait_for(lambda: self._n > ultimo_n or self._fin, timeout=2.0 if ultimo_n else 10.0)
             if self._n <= ultimo_n:
                 return None
             return self._n, self._t, self._frame

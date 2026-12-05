@@ -2,8 +2,8 @@
 import numpy as np
 
 from demo_violencia import ViolenceAnalyzer
-from deteccion_voz import es_voz, nivel_audio
-from hud import dibujar_armas, dibujar_hud, dibujar_personas
+from deteccion_voz import es_voz, nivel_audio, sonidos_peligro
+from hud import dibujar_armas, dibujar_hud, dibujar_personas, dibujar_zona
 
 FPS = 30
 
@@ -92,12 +92,21 @@ def cuerpo(**puntos):
     return 1, np.array((0, 0, 100, 200), float), k
 
 
-def secuencia(frames, armas=()):
-    """frames: lista de personas por fotograma (a 30 FPS). Devuelve (alerta, motivos) del ultimo."""
-    a = ViolenceAnalyzer()
+def secuencia(frames, armas=(), sonidos=(), zona=None, a=None):
+    """frames: lista de personas por fotograma (a 30 FPS). Devuelve (alerta, motivos) del ultimo.
+    a: analizador propio, para mirar despues sus avisos."""
+    a = a or ViolenceAnalyzer()
     for i, gente in enumerate(frames):
-        alert, reasons = a.update(i / FPS, gente, list(armas))
+        alert, reasons = a.update(i / FPS, gente, list(armas), sonidos, zona)
     return alert, reasons
+
+
+def mover(p, dx, pid=None):
+    """La misma persona desplazada dx px a la derecha (y con otro id si se da)."""
+    _, box, k = p
+    k = k.copy()
+    k[:, 0] += dx
+    return pid or p[0], box + (dx, 0, dx, 0), k
 
 
 # De pie y quieto 2 s: nada
@@ -125,6 +134,35 @@ img = np.zeros((240, 320, 3), np.uint8)
 dibujar_armas(img, [(20, 100, 50, 130, "pistol"), (200, 0, 260, 40, "machete")])
 assert img.any()
 
+# Audio: disparo, rotura y alarma alertan solos; disparo + pistola a la vista es la senal mas fuerte
+assert secuencia([[cuerpo()]], sonidos={"disparo"}) == (True, ["disparo"])
+assert secuencia([[cuerpo()]], [(200, 0, 260, 40, "pistol")], {"disparo"})[1][0] == "arma de fuego + disparo"
+assert secuencia([[cuerpo()]], sonidos={"rotura", "alarma"}) == (True, ["rotura de cristales", "alarma sonando"])
+# Grito solo: aviso ambar, no alerta. Grito + golpe rapido visible: alerta al momento y el grito la refuerza
+a = ViolenceAnalyzer()
+assert secuencia([[cuerpo()]] * 2, sonidos={"grito"}, a=a)[0] is False and a.avisos == ["grito"]
+assert secuencia([[cuerpo()], [cuerpo(k9=(90, 110))]], sonidos={"grito"}) == (True, ["golpe rapido", "grito"])
+# Zona restringida: los pies dentro -> alerta; fuera -> nada
+assert secuencia([[cuerpo()]], zona=(0, 150, 100, 220)) == (True, ["intrusion en zona restringida"])
+assert secuencia([[cuerpo()]], zona=(300, 0, 400, 100))[0] is False
+# Merodeo: de pie en el mismo sitio merodeo_s segundos -> aviso (ambar), nunca alerta
+a = ViolenceAnalyzer(merodeo_s=1.0)
+assert secuencia([[cuerpo()]] * 20, a=a)[0] is False and a.avisos == []
+assert secuencia([[cuerpo()]] * 35, a=a)[0] is False and a.avisos == ["merodeo ID 1"] and a.ids_aviso == {1}
+# Corriendo: 15 px por fotograma con una caja de 200 px = 2.25 alturas/s; andando (3 px) no
+a = ViolenceAnalyzer()
+secuencia([[mover(cuerpo(), 15 * i)] for i in range(15)], a=a)
+assert a.avisos == ["persona corriendo ID 1"], a.avisos
+secuencia([[mover(cuerpo(), 3 * i)] for i in range(15)], a=a)
+assert a.avisos == []
+# Aglomeracion: 3 personas a la vez durante 1 s con umbral 3
+a = ViolenceAnalyzer(aglomeracion=3)
+assert secuencia([[mover(cuerpo(), 120 * i, pid=i + 1) for i in range(3)]] * 35, a=a)[0] is False
+assert a.avisos == ["aglomeracion"], a.avisos
+img = np.zeros((240, 320, 3), np.uint8)
+dibujar_zona(img, (10, 10, 200, 200))
+assert img.any()
+
 # Golpe rapido con otra persona solapada: contacto
 alert, reasons, _ = run(30, extra=person(2, 50, box=(80, 0, 180, 200)))
 assert alert and "contacto entre personas" in reasons, reasons
@@ -139,6 +177,9 @@ nombres = ["Speech", "Music", "Dog", "Conversation"]
 assert es_voz(np.array([0.8, 0.1, 0.0, 0.2]), nombres) == (True, "Speech", 0.8)
 hablando, top, _ = es_voz(np.array([0.05, 0.9, 0.0, 0.1]), nombres)
 assert not hablando and top == "Music"
+# Sonidos de peligro: solo las categorias por encima de su umbral
+nombres = ["Gunshot, gunfire", "Screaming", "Speech", "Shatter"]
+assert sonidos_peligro(np.array([0.6, 0.1, 0.9, 0.31]), nombres) == {"disparo": 0.6, "rotura": 0.31}
 
 # Barra de sonido: silencio = 0, hablar fuerte > hablar bajo, saturado ~1
 t = np.arange(800) / 16000
@@ -160,6 +201,10 @@ tel = {"gpu": "NVIDIA GeForce RTX 3060", "fps": 30.0, "inf_ms": 14.0, "vram": "0
 eventos = [("22:31:05", "ALERTA  golpe rapido", True), ("22:30:58", "Persona detectada  ID 1", False)]
 dibujar_hud(img, True, ["golpe rapido"], tel, VozFalsa(), eventos)
 assert img.any()
+# Nivel aviso (ambar) con un sonido de peligro en el panel de audio
+VozFalsa.sonidos = lambda self: {"grito": 0.7}
+dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel, VozFalsa(),
+            [("22:31:09", "AVISO  merodeo ID 2", "aviso")], ["merodeo ID 2"])
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [], tel)  # sin voz ni eventos
 # Perfil laptop: nombre largo de GPU y aviso de bateria
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [],
@@ -192,5 +237,27 @@ import lap
 x, y = lap.lapjv(np.array([[0.9, 0.1], [0.2, 0.8], [0.95, 0.97]]), cost_limit=0.5, return_cost=False)
 assert x.tolist() == [1, 0, -1] and y.tolist() == [1, 0], (x, y)
 assert lap.lapjv(np.zeros((0, 3)), cost_limit=0.5, return_cost=False)[1].tolist() == [-1, -1, -1]
+
+# Informe PDF: con una captura de evidencia y tambien sin incidentes
+import tempfile
+from datetime import datetime, timedelta
+
+import cv2
+
+from informe import generar_informe
+
+with tempfile.TemporaryDirectory() as tmp:
+    foto = str(Path(tmp) / "a.jpg")
+    cv2.imwrite(foto, np.full((720, 1280, 3), 90, np.uint8))
+    ini = datetime.now()
+    sesion = {"inicio": ini, "fin": ini + timedelta(minutes=2), "gpu": "RTX", "perfil": "P", "modelos": "M",
+              "fuente": "F", "personas": 1}
+    incs = [{"hora": ini + timedelta(seconds=30), "nivel": "alerta", "motivos": ["arma de fuego + disparo"],
+             "personas": 1, "imagen": foto, "sha256": "0" * 64},
+            {"hora": ini + timedelta(seconds=60), "nivel": "aviso", "motivos": ["merodeo ID 1"],
+             "personas": 1, "imagen": None, "sha256": ""}]
+    for i, lista in enumerate((incs, [])):
+        ruta = generar_informe(str(Path(tmp) / f"informes/i{i}.pdf"), sesion, lista)
+        assert Path(ruta).read_bytes()[:5] == b"%PDF-"
 
 print("OK: todas las pruebas pasaron")

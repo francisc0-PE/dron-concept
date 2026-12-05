@@ -8,6 +8,7 @@ YAMNet esta portado a PyTorch (clase Yamnet) con los pesos oficiales exportados 
 mismos resultados que el original de TensorFlow sin instalar TensorFlow (~1.5 GB menos).
 """
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,17 @@ RUTA_YAMNET = Path(__file__).with_name("yamnet.npz")  # pesos de YAMNet (Apache 
 ESTRIDES = (1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 1)  # las 13 capas separables de YAMNet (MobileNet v1)
 CLASES_VOZ = {"Speech", "Child speech, kid speaking", "Conversation",
               "Narration, monologue", "Babbling", "Whispering"}
+# Sonidos de peligro: categoria -> (clases de YAMNet, probabilidad minima). "Glass" no se usa: es el
+# tintineo de copas, normal en un restaurante; la rotura es "Shatter" / "Smash, crash" / "Breaking".
+SONIDOS = {
+    "disparo": ({"Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun", "Explosion"}, 0.35),
+    "grito": ({"Screaming", "Shout", "Yell"}, 0.4),
+    "alarma": ({"Alarm", "Siren", "Civil defense siren", "Fire alarm", "Smoke detector, smoke alarm", "Car alarm",
+                "Police car (siren)", "Ambulance (siren)", "Fire engine, fire truck (siren)"}, 0.4),
+    "rotura": ({"Shatter", "Smash, crash", "Breaking"}, 0.3),
+    "golpe": ({"Slap, smack", "Whack, thwack", "Thump, thud"}, 0.3),
+}
+VIGENCIA_S = 1.5  # un sonido detectado sigue "activo" este tiempo (YAMNet mira cada 0.5 s)
 
 
 def es_voz(scores, nombres, umbral=0.3):
@@ -29,6 +41,16 @@ def es_voz(scores, nombres, umbral=0.3):
     idx = [i for i, n in enumerate(nombres) if n in CLASES_VOZ]
     p = float(scores[idx].max())
     return p >= umbral, nombres[int(scores.argmax())], p
+
+
+def sonidos_peligro(scores, nombres):
+    """{categoria: probabilidad} de los sonidos de peligro que superan su umbral."""
+    fuera = {}
+    for cat, (clases, umbral) in SONIDOS.items():
+        p = max((float(scores[i]) for i, n in enumerate(nombres) if n in clases), default=0.0)
+        if p >= umbral:
+            fuera[cat] = p
+    return fuera
 
 
 def nivel_audio(audio):
@@ -98,6 +120,7 @@ class DetectorVoz:
         self._lock = threading.Lock()
         self._voz = (False, "cargando YAMNet...", 0.0)
         self._nivel = 0.0
+        self._sonidos = {}  # categoria -> (probabilidad, instante perf_counter en que se oyo)
         self._stop = threading.Event()
         self._hilo = threading.Thread(target=self._bucle, daemon=True)
 
@@ -113,6 +136,12 @@ class DetectorVoz:
         """(hablando, clase_top, prob_voz, nivel 0..1)"""
         with self._lock:
             return (*self._voz, self._nivel)
+
+    def sonidos(self):
+        """{categoria: probabilidad} de los sonidos de peligro oidos en los ultimos VIGENCIA_S segundos."""
+        ahora = time.perf_counter()
+        with self._lock:
+            return {c: p for c, (p, t) in self._sonidos.items() if ahora - t <= VIGENCIA_S}
 
     def _bucle(self):
         try:
@@ -135,9 +164,13 @@ class DetectorVoz:
                         self._nivel = max(nivel_audio(audio), self._nivel * CAIDA)
                     i += 1
                     if i % BLOQUES_POR_YAMNET == 0:
-                        voz = es_voz(modelo(buf), nombres, self.umbral)
+                        scores = modelo(buf)
+                        voz = es_voz(scores, nombres, self.umbral)
+                        ahora = time.perf_counter()
                         with self._lock:
                             self._voz = voz
+                            for cat, p in sonidos_peligro(scores, nombres).items():
+                                self._sonidos[cat] = (p, ahora)
         except Exception as e:  # sin microfono: el video sigue funcionando
             from demo_violencia import aviso_permisos
 

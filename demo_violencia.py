@@ -2,8 +2,10 @@
 
 - yolov8s-pose.pt: detecta y sigue personas con su esqueleto (17 puntos clave COCO).
 - armas.pt: YOLO-World (vocabulario abierto) con clases de armas de fuego y armas blancas.
-- ViolenceAnalyzer: patrones sobre la pose y las armas (golpes, golpe en la cara, patada, manos arriba,
-  persona en el suelo, arma visible y arma en la mano).
+- ViolenceAnalyzer: patrones sobre la pose, las armas, la zona restringida y los sonidos de YAMNet.
+  Alertas: golpes, golpe en la cara, patada, manos arriba, persona en el suelo, arma (en mano), disparo,
+  rotura, alarma, intrusion. Avisos: merodeo, persona corriendo, aglomeracion, grito o golpe sin violencia.
+- Al salir: informe PDF de incidentes con sus capturas (informe.py).
 
 Se ejecuta desde main.py (orquestador).
 """
@@ -34,6 +36,8 @@ KP_CONF = 0.5  # confianza minima de un punto clave para usarlo
 SOSTENER_S = 1.0  # manos arriba / persona en el suelo cuentan si duran al menos esto
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
 RADIO_CARA = 0.6  # muneca a menos de 0.6 anchos de hombros (~25 cm) de la nariz = mano en la cara
+CORRER = 1.5  # el centro del cuerpo a mas de 1.5 alturas de cuerpo por segundo = corriendo (andar ~0.8)
+QUIETO = 0.75  # moverse menos de 0.75 alturas de cuerpo desde donde empezo = sigue en el mismo sitio
 
 
 def _escala(kpts, height):
@@ -70,6 +74,22 @@ def _en_el_suelo(k):
     return abs(dy) < 0.58 * abs(dx)  # tan(30 grados) = 0.58
 
 
+def _de_pie(k):
+    """Cuerpo entero a la vista y erguido: la pierna (cadera -> tobillo) se ve mucho mas larga que el torso.
+    Sentado, el muslo apunta a la camara y la pierna se ve corta: asi los clientes sentados no 'merodean'."""
+    if not _visibles(k, HOMBROS + CADERAS + TOBILLOS):
+        return False
+    torso = k[list(CADERAS), 1].mean() - k[list(HOMBROS), 1].mean()
+    return torso > 0 and k[list(TOBILLOS), 1].mean() - k[list(CADERAS), 1].mean() > 1.3 * torso
+
+
+def _pies(box, k):
+    """Punto de apoyo de la persona: entre los tobillos si se ven; si no, el centro de la caja."""
+    if _visibles(k, TOBILLOS):
+        return k[list(TOBILLOS), :2].mean(0)
+    return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+
+
 def tipo_arma(nombre):
     return "arma de fuego" if nombre in FUEGO else "arma blanca"
 
@@ -80,13 +100,16 @@ def _touch(a, b):
 
 
 class ViolenceAnalyzer:
-    """Heuristica de violencia sobre la pose.
+    """Patrones de violencia y de riesgo sobre la pose, las armas y el audio.
+
+    Devuelve alertas (rojo: violencia, armas, disparos, intrusion...) y deja en self.avisos los
+    avisos (ambar: merodeo, aglomeracion, persona corriendo, grito o golpe sin violencia visible).
 
     shortcut: no es un clasificador de acciones entrenado; para produccion entrenar un modelo
     temporal (p. ej. sobre el dataset RWF-2000) y usar esto solo como pre-filtro.
     """
 
-    def __init__(self, speed_thr=2.5, window=10, min_hits=3, hold_s=2.0):
+    def __init__(self, speed_thr=2.5, window=10, min_hits=3, hold_s=2.0, merodeo_s=30.0, aglomeracion=5):
         self.speed_thr = speed_thr  # velocidad de muneca en "alturas de cuerpo por segundo"
         self.events = deque(maxlen=window)
         self.min_hits = min_hits
@@ -95,6 +118,10 @@ class ViolenceAnalyzer:
         self.fast = set()  # ids que golpearon en el ultimo frame (se dibujan en rojo)
         self.candidatos = set()  # ids cuya mano acaba de entrar rapido en una cara (falta confirmar)
         self.desde = {}  # (id, patron) -> t en que empezo un patron que debe sostenerse
+        self.merodeo_s, self.aglomeracion = merodeo_s, aglomeracion
+        self.ancla = {}  # id -> (t, punto) desde que esta de pie sin moverse del sitio (merodeo)
+        self.recorrido = {}  # id -> ultimos ~0.5 s de (t, centro) para saber si corre
+        self.avisos, self.ids_aviso = [], set()
         self.t = 0.0
         self.alert_until = -1.0
         self.reasons = []
@@ -106,14 +133,20 @@ class ViolenceAnalyzer:
             return False
         return t - self.desde.setdefault((pid, patron), t) >= SOSTENER_S
 
-    def update(self, t, persons, armas=()):
-        """persons: [(id, caja xyxy, kpts[17, 3])]; armas: [(x1, y1, x2, y2, nombre)] ya confirmadas.
-        Devuelve (alerta, motivos)."""
+    def update(self, t, persons, armas=(), sonidos=(), zona=None):
+        """persons: [(id, caja xyxy, kpts[17, 3])]; armas: [(x1, y1, x2, y2, nombre)] ya confirmadas;
+        sonidos: categorias de peligro oidas (disparo, grito, alarma, rotura, golpe);
+        zona: (x1, y1, x2, y2) restringida o None. Devuelve (alerta, motivos)."""
         fast, candidatos, cara, patada = set(), set(), False, False
         patrones = []  # motivos inmediatos: ya filtrados en el tiempo o confirmados por dos senales
+        avisos, ids_aviso = [], set()
         current = {}
         ids = {pid for pid, _, _ in persons}
-        self.desde = {k: v for k, v in self.desde.items() if k[0] in ids}
+        self.desde = {k: v for k, v in self.desde.items() if k[0] in ids or k[0] is None}
+        self.ancla = {k: v for k, v in self.ancla.items() if k in ids}
+        self.recorrido = {k: v for k, v in self.recorrido.items() if k in ids}
+        if self._sostenido(None, "aglomeracion", t, len(persons) >= self.aglomeracion):
+            avisos.append("aglomeracion")
         narices = [k[NARIZ, :2] for _, _, k in persons if k[NARIZ, 2] > KP_CONF]
         for pid, box, kpts in persons:
             wr = kpts[list(MUNECAS)]  # list(): una tupla indexaria otra dimension
@@ -123,6 +156,25 @@ class ViolenceAnalyzer:
             if self._sostenido(pid, "suelo", t, _en_el_suelo(kpts)):
                 patrones.append("persona en el suelo")
             height = max(box[3] - box[1], 1.0)  # normaliza: da igual lo cerca que estes de la camara
+            centro = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+            if zona is not None:
+                x, y = _pies(box, kpts)
+                if zona[0] <= x <= zona[2] and zona[1] <= y <= zona[3]:
+                    patrones.append("intrusion en zona restringida")
+            # Corriendo: el centro del cuerpo avanza mas de CORRER alturas por segundo durante ~0.5 s.
+            rec = self.recorrido.setdefault(pid, deque(maxlen=15))
+            rec.append((t, centro))
+            if t - rec[0][0] >= 0.3 and np.linalg.norm(centro - rec[0][1]) / height / (t - rec[0][0]) > CORRER:
+                avisos.append(f"persona corriendo ID {pid}")
+                ids_aviso.add(pid)
+            # Merodeo: de pie y sin salir de un radio pequeno durante merodeo_s segundos.
+            t0, ancla = self.ancla.get(pid, (t, centro))
+            if not _de_pie(kpts) or np.linalg.norm(centro - ancla) > QUIETO * height:
+                t0, ancla = t, centro
+            self.ancla[pid] = (t0, ancla)
+            if t - t0 >= self.merodeo_s:
+                avisos.append(f"merodeo ID {pid}")
+                ids_aviso.add(pid)
             radio = RADIO_CARA * _escala(kpts, height)
             # Golpe en la cara, paso 2: un fotograma despues la mano SIGUE en la cara (hubo impacto).
             # Si ya no esta, era un salto del punto clave o la mano paso de largo: se descarta.
@@ -163,6 +215,21 @@ class ViolenceAnalyzer:
                           for w in (k[list(MUNECAS)] for _, _, k in persons))
             patrones.insert(0, tipo_arma(nombre) + (" en mano" if en_mano else ""))
 
+        # Audio. Disparo, rotura y alarma alertan solos; un disparo con un arma de fuego a la vista es la
+        # senal mas fuerte (imagen + sonido). Grito y golpe solos son aviso: confirman la violencia que se ve.
+        if "disparo" in sonidos:
+            fuego = any(tipo_arma(a[4]) == "arma de fuego" for a in armas)
+            patrones.insert(0, "arma de fuego + disparo" if fuego else "disparo")
+        if "rotura" in sonidos:
+            patrones.append("rotura de cristales")
+        if "alarma" in sonidos:
+            patrones.append("alarma sonando")
+        violencia = cara or patada or bool(fast)
+        refuerzo = [txt for cat, txt in (("grito", "grito"), ("golpe", "sonido de golpe")) if cat in sonidos]
+        if not violencia:
+            avisos += refuerzo
+            refuerzo = []
+
         reasons = list(dict.fromkeys(patrones))  # sin repetidos, en orden
         if cara:
             reasons.insert(0, "golpe en la cara")
@@ -174,9 +241,12 @@ class ViolenceAnalyzer:
             if any(_touch(a[1], b[1]) for i, a in enumerate(persons) for b in persons[i + 1:]
                    if a[0] in fast or b[0] in fast):
                 reasons.append("contacto entre personas")
+        reasons += refuerzo
+        self.avisos, self.ids_aviso = list(dict.fromkeys(avisos)), ids_aviso
         # Exigir varios eventos en una ventana corta evita falsas alarmas de un solo frame. Los patrones ya
-        # confirmados (golpe en la cara, armas, manos arriba, suelo) cuentan como min_hits: alerta al momento.
-        self.events.extend([bool(reasons)] * (self.min_hits if cara or patrones else 1))
+        # confirmados (golpe en la cara, armas, sonidos, manos arriba, suelo, zona, golpe + grito) cuentan
+        # como min_hits: alerta al momento.
+        self.events.extend([bool(reasons)] * (self.min_hits if cara or patrones or refuerzo else 1))
         if reasons and sum(self.events) >= self.min_hits:
             self.alert_until = t + self.hold_s
             self.reasons = reasons
@@ -214,9 +284,12 @@ def exigir_gpu():
 
 
 def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, ancho=1280, alto=720,
-        conf_armas=0.35):
-    """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) o None.
-    perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n."""
+        conf_armas=0.35, merodeo_s=30.0, aglomeracion=5, informe=True):
+    """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) y .sonidos(), o None.
+    perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n.
+    informe: al salir genera el PDF de incidentes y evidencias en informes/."""
+    import hashlib
+    import os
     import threading
     from datetime import datetime
     from pathlib import Path
@@ -297,10 +370,46 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     print(f"Modelo {modelo} | CUDA Graph: {'activo' if acelerado else 'no disponible'} | "
           f"inferencia medida {ms:.1f} ms (presupuesto {perfiles.PRESUPUESTO_MS:.0f} ms)")
 
-    analyzer = ViolenceAnalyzer(speed_thr=speed)
+    analyzer = ViolenceAnalyzer(speed_thr=speed, merodeo_s=merodeo_s, aglomeracion=aglomeracion)
     eventos = deque(maxlen=5)  # registro de incidentes que se ve en el HUD
     carpeta_alertas = Path("alertas")
-    vistos, alerta_previa = set(), False
+    vistos = set()
+    incidentes, hilos = [], []  # para el informe PDF
+    registrados, ultimo_aviso = set(), {}  # motivos de la alerta en curso ya guardados; aviso -> ultima vez visto
+    inicio = datetime.now()
+
+    def evidencia(img, inc):
+        """Guarda la captura y su huella SHA-256 en un hilo: escribir el JPEG no frena el video."""
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if ok:
+            carpeta_alertas.mkdir(exist_ok=True)
+            Path(inc["imagen"]).write_bytes(buf.tobytes())
+            inc["sha256"] = hashlib.sha256(buf.tobytes()).hexdigest()
+
+    def registrar(nivel, motivos, img, hora, n_personas):
+        inc = {"hora": datetime.now(), "nivel": nivel, "motivos": motivos, "personas": n_personas, "sha256": "",
+               "imagen": str(carpeta_alertas / f"{nivel}_{datetime.now():%Y%m%d_%H%M%S_%f}.jpg")}
+        incidentes.append(inc)
+        hilos.append(threading.Thread(target=evidencia, args=(img.copy(), inc), daemon=True))
+        hilos[-1].start()
+        eventos.appendleft((hora, ("ALERTA  " if nivel == "alerta" else "AVISO  ") + " | ".join(motivos),
+                            True if nivel == "alerta" else "aviso"))
+
+    # Zona restringida: se dibuja arrastrando con el raton sobre el video; z la borra.
+    zona, arrastre = None, None
+
+    def raton(evento, x, y, flags, _):
+        nonlocal zona, arrastre
+        if evento == cv2.EVENT_LBUTTONDOWN:
+            arrastre = (x, y, x, y)
+        elif evento == cv2.EVENT_MOUSEMOVE and arrastre:
+            arrastre = (*arrastre[:2], x, y)
+        elif evento == cv2.EVENT_LBUTTONUP and arrastre:
+            x1, y1 = arrastre[:2]
+            if abs(x - x1) > 20 and abs(y - y1) > 20:  # un clic suelto no crea zona
+                zona = (min(x1, x), min(y1, y), max(x1, x), max(y1, y))
+            arrastre = None
+
     armas, previas, i_frame = [], [], 0
     tel = {"gpu": gpu, "fps": 0.0, "inf_ms": 0.0, "vram": f"-- / {vram_total:.0f} GB",
            "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0,
@@ -309,6 +418,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     win = "VIGIA AI - Vigilancia autonoma con IA local"
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(win, cam.resolucion[0], cam.resolucion[1])
+    cv2.setMouseCallback(win, raton)
 
     try:
         while True:
@@ -335,25 +445,37 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                                    pr.keypoints.data.cpu().numpy()))
             tel["inf_ms"] = 0.9 * tel["inf_ms"] + 0.1 * (time.perf_counter() - t0) * 1000
 
-            alert, reasons = analyzer.update(t, persons, armas)
+            sonidos = voz.sonidos() if voz is not None else {}
+            alert, reasons = analyzer.update(t, persons, armas, sonidos, zona)
             hora = datetime.now().strftime("%H:%M:%S")
             for pid, _, _ in persons:
                 if pid not in vistos:
                     vistos.add(pid)
                     eventos.appendleft((hora, f"Persona detectada  ID {pid}", False))
 
-            hud.dibujar_personas(frame, persons, analyzer.fast)
+            hud.dibujar_zona(frame, zona)
+            if arrastre:
+                hud.dibujar_zona(frame, (min(arrastre[0], arrastre[2]), min(arrastre[1], arrastre[3]),
+                                         max(arrastre[0], arrastre[2]), max(arrastre[1], arrastre[3])), provisional=True)
+            hud.dibujar_personas(frame, persons, analyzer.fast, analyzer.ids_aviso)
             hud.dibujar_armas(frame, armas)
             tel["personas"] = len(persons)
             tel["amenaza"] = 0.8 * tel["amenaza"] + 0.2 * analyzer.amenaza()
-            hud.dibujar_hud(frame, alert, reasons, tel, voz, eventos)
+            hud.dibujar_hud(frame, alert, reasons, tel, voz, eventos, analyzer.avisos)
 
-            if alert and not alerta_previa:  # inicio de un incidente: registrar y guardar evidencia
-                eventos.appendleft((hora, "ALERTA  " + " | ".join(reasons), True))
-                carpeta_alertas.mkdir(exist_ok=True)
-                ruta = str(carpeta_alertas / f"alerta_{datetime.now():%Y%m%d_%H%M%S}.jpg")
-                threading.Thread(target=cv2.imwrite, args=(ruta, frame.copy()), daemon=True).start()
-            alerta_previa = alert
+            # Incidentes: cada motivo de alerta nuevo se registra una vez por alerta, con su captura.
+            if alert:
+                nuevos = [m for m in reasons if m not in registrados]
+                if nuevos:
+                    registrados.update(nuevos)
+                    registrar("alerta", nuevos, frame, hora, len(persons))
+            else:
+                registrados.clear()
+            # Avisos: se registran al aparecer (o reaparecer tras 3 s), no en cada fotograma.
+            nuevos = [a for a in analyzer.avisos if t - ultimo_aviso.get(a, -1e9) > 3.0]
+            ultimo_aviso.update((a, t) for a in analyzer.avisos)
+            if nuevos and not alert:
+                registrar("aviso", nuevos, frame, hora, len(persons))
 
             cuenta += 1
             ahora = time.perf_counter()
@@ -374,6 +496,26 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
                 full = cv2.getWindowProperty(win, cv2.WND_PROP_FULLSCREEN) == cv2.WINDOW_FULLSCREEN
                 cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN,
                                       cv2.WINDOW_NORMAL if full else cv2.WINDOW_FULLSCREEN)
+            if tecla == ord("z"):
+                zona = None
     finally:
         cam.cerrar()
         cv2.destroyAllWindows()
+        for h in hilos:
+            h.join()  # todas las capturas escritas antes de cerrar el informe
+        if informe:
+            from informe import generar_informe
+
+            fuente = (f"Cámara {source}" if cam.es_camara else Path(str(source)).name) + \
+                f" ({cam.resolucion[0]}x{cam.resolucion[1]} @ {cam.fps:.0f} FPS)"
+            ruta = generar_informe(
+                f"informes/informe_{inicio:%Y%m%d_%H%M%S}.pdf",
+                {"inicio": inicio, "fin": datetime.now(), "gpu": gpu, "perfil": f"{pf['nombre']} ({pf['equipo']})",
+                 "modelos": f"{modelo}-pose + YOLO-World" + (" + YAMNet" if voz is not None else ""),
+                 "fuente": fuente, "personas": len(vistos)},
+                incidentes)
+            print(f"Informe de incidentes: {Path(ruta).resolve()}")
+            try:
+                os.startfile(ruta)  # lo abre en el visor de PDF de Windows
+            except (AttributeError, OSError):
+                pass

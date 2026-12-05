@@ -1,4 +1,7 @@
-"""Orquestador de la demo: video (YOLOv8s, GPU NVIDIA) + voz (YAMNet, microfono).
+"""Orquestador de la demo: video (YOLOv8s, GPU NVIDIA) + audio (YAMNet, microfono).
+
+Durante la demo: arrastra con el raton sobre el video para marcar una zona restringida (z la borra),
+f pantalla completa, q salir. Al salir se abre el informe PDF de incidentes (carpeta informes/).
 
     python main.py --ryzen          PC de escritorio (R5 5600 + RTX 3060 12 GB)
     python main.py --intel          laptop (i7-12700H + RTX 3060 Laptop 6 GB)
@@ -6,7 +9,10 @@
     python main.py --intel --ligero forzar el modelo ligero YOLOv8n
     python main.py --preparar       descargar todos los modelos (hacerlo con internet antes de la demo)
     python main.py --conf-armas 0.5 menos sensible a armas (si confunde objetos con armas)
-    python main.py --sin-voz        solo video
+    python main.py --merodeo 10     avisar de merodeo a los 10 s (por defecto 30)
+    python main.py --aglomeracion 3 avisar con 3 personas a la vez (por defecto 5)
+    python main.py --sin-informe    no generar el PDF al salir
+    python main.py --sin-voz        solo video (sin disparos, gritos, alarmas ni roturas)
     python main.py --listar-mics    ver indices de microfonos
     python main.py --test           ejecutar las pruebas
 
@@ -45,6 +51,10 @@ def main():
                     help="umbral de velocidad de muneca (alturas de cuerpo/seg); bajalo si no salta")
     ap.add_argument("--conf-armas", type=float, default=0.35,
                     help="confianza minima del detector de armas; subela si confunde objetos con armas")
+    ap.add_argument("--merodeo", type=float, default=30.0,
+                    help="segundos de pie en el mismo sitio para avisar de merodeo (bajalo a 10 para la demo)")
+    ap.add_argument("--aglomeracion", type=int, default=5, help="personas a la vez para avisar de aglomeracion")
+    ap.add_argument("--sin-informe", action="store_true", help="no generar el informe PDF al salir")
     ap.add_argument("--sin-voz", action="store_true", help="no usar el microfono")
     ap.add_argument("--mic", type=int, default=None, help="indice del microfono (ver --listar-mics)")
     ap.add_argument("--umbral-voz", type=float, default=0.3, help="probabilidad minima para decir que hablas")
@@ -74,7 +84,8 @@ def main():
 
     voz = None if args.sin_voz else DetectorVoz(args.mic, args.umbral_voz).start()
     try:
-        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero, conf_armas=args.conf_armas)
+        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero, conf_armas=args.conf_armas,
+            merodeo_s=args.merodeo, aglomeracion=args.aglomeracion, informe=not args.sin_informe)
     finally:
         if voz:
             voz.stop()

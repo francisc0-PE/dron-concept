@@ -41,3 +41,6 @@ Thumbs.db
 
 # Capturas de evidencia de las alertas
 alertas/
+
+# Informes PDF generados al salir
+informes/
