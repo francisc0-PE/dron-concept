@@ -133,6 +133,13 @@ assert secuencia([[cuerpo()]], [(20, 100, 50, 130, "pistol")]) == (True, ["arma 
 img = np.zeros((240, 320, 3), np.uint8)
 dibujar_armas(img, [(20, 100, 50, 130, "pistol"), (200, 0, 260, 40, "machete")])
 assert img.any()
+# Confirmacion de armas: misma familia en el mismo sitio (aunque se mueva un poco); no en otro lado ni otra familia
+from demo_violencia import _misma_arma
+
+assert _misma_arma((100, 100, 140, 130, "pistol"), (120, 110, 160, 140, "handgun"))
+assert not _misma_arma((100, 100, 140, 130, "pistol"), (900, 100, 940, 130, "pistol"))
+assert not _misma_arma((100, 100, 140, 130, "pistol"), (100, 100, 140, 130, "knife"))
+assert not _misma_arma((0, 0, 100, 10, "knife"), (0, 90, 100, 100, "knife"))  # alargadas: nueve altos de distancia
 
 # Audio: disparo, rotura y alarma alertan solos; disparo + pistola a la vista es la senal mas fuerte
 assert secuencia([[cuerpo()]], sonidos={"disparo"}) == (True, ["disparo"])

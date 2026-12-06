@@ -1,4 +1,6 @@
-"""Orquestador de la demo: video (YOLOv8s, GPU NVIDIA) + audio (YAMNet, microfono).
+"""VIGIA AI Mano de Hierro. Orquestador: video (YOLOv8s, GPU NVIDIA) + audio (YAMNet, microfono).
+
+Mano de Hierro (segunda version): detecta antes y no deja pasar nada, pero solo acusa con pruebas.
 
 Durante la demo: arrastra con el raton sobre el video para marcar una zona restringida (z la borra),
 f pantalla completa, q salir. Al salir se abre el informe PDF de incidentes (carpeta informes/).
@@ -8,9 +10,9 @@ f pantalla completa, q salir. Al salir se abre el informe PDF de incidentes (car
     python main.py                  perfil automatico segun la GPU
     python main.py --intel --ligero forzar el modelo ligero YOLOv8n
     python main.py --preparar       descargar todos los modelos (hacerlo con internet antes de la demo)
-    python main.py --conf-armas 0.5 menos sensible a armas (si confunde objetos con armas)
-    python main.py --merodeo 10     avisar de merodeo a los 10 s (por defecto 30)
-    python main.py --aglomeracion 3 avisar con 3 personas a la vez (por defecto 5)
+    python main.py --conf-armas 0.4 menos sensible a armas (si confunde objetos con armas; por defecto 0.30)
+    python main.py --merodeo 10     avisar de merodeo a los 10 s (por defecto 20)
+    python main.py --aglomeracion 3 avisar con 3 personas a la vez (por defecto 4)
     python main.py --sin-informe    no generar el PDF al salir
     python main.py --sin-voz        solo video (sin disparos, gritos, alarmas ni roturas)
     python main.py --listar-mics    ver indices de microfonos
@@ -19,7 +21,7 @@ f pantalla completa, q salir. Al salir se abre el informe PDF de incidentes (car
 Orden en la laptop (i7-12700H + RTX 3060 Laptop 6 GB):
   En casa, con internet (una sola vez):
     0. doble clic en instalar.bat      crea .venv, instala las librerias y hace los pasos 1 y 2
-    1. python main.py --preparar       descarga los modelos; en la reunion no hara falta internet
+    1. python main.py --preparar       descarga los modelos; despues no hace falta internet
     2. python main.py --test           debe decir "OK: todas las pruebas pasaron"
     3. python main.py --listar-mics    si el micro bueno no es el predeterminado, anade --mic N abajo
     4. python main.py --intel          ensayo enchufada (YOLOv8s) y otro desenchufada (modo ahorro)
@@ -49,11 +51,11 @@ def main():
     ap.add_argument("--conf", type=float, default=0.45, help="confianza minima de deteccion")
     ap.add_argument("--speed", type=float, default=2.5,
                     help="umbral de velocidad de muneca (alturas de cuerpo/seg); bajalo si no salta")
-    ap.add_argument("--conf-armas", type=float, default=0.35,
+    ap.add_argument("--conf-armas", type=float, default=0.30,
                     help="confianza minima del detector de armas; subela si confunde objetos con armas")
-    ap.add_argument("--merodeo", type=float, default=30.0,
-                    help="segundos de pie en el mismo sitio para avisar de merodeo (bajalo a 10 para la demo)")
-    ap.add_argument("--aglomeracion", type=int, default=5, help="personas a la vez para avisar de aglomeracion")
+    ap.add_argument("--merodeo", type=float, default=20.0,
+                    help="segundos de pie en el mismo sitio para avisar de merodeo (10 para comprobarlo rapido)")
+    ap.add_argument("--aglomeracion", type=int, default=4, help="personas a la vez para avisar de aglomeracion")
     ap.add_argument("--sin-informe", action="store_true", help="no generar el informe PDF al salir")
     ap.add_argument("--sin-voz", action="store_true", help="no usar el microfono")
     ap.add_argument("--mic", type=int, default=None, help="indice del microfono (ver --listar-mics)")

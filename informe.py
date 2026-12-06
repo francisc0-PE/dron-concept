@@ -10,7 +10,7 @@ from datetime import datetime
 
 from fpdf import FPDF
 
-from demo_violencia import quien
+from demo_violencia import EDICION, quien
 
 # Paleta (RGB): sobria, con el cian de la marca y rojo / ambar solo para la gravedad.
 TINTA = (14, 23, 38)
@@ -52,7 +52,7 @@ class _Informe(FPDF):
         super().__init__("P", "mm", "A4")
         self.ref = ref
         self.set_auto_page_break(False)
-        self.set_title("VIGIA AI - Informe de incidentes")
+        self.set_title(f"VIGIA AI {EDICION} - Informe de incidentes")
         self.set_author("VIGIA AI")
         carpeta = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
         self.ttf = all(os.path.exists(os.path.join(carpeta, f)) for f in FUENTES.values())
@@ -103,7 +103,7 @@ class _Informe(FPDF):
         self.line(MARGEN, 284, MARGEN + ANCHO_UTIL, 284)
         self.fuente("Texto", 7, "", GRIS)
         self.set_xy(MARGEN, 286)
-        self.cell(ANCHO_UTIL / 2, 4, "VIGIA AI  ·  Generado en el equipo, sin conexión")
+        self.cell(ANCHO_UTIL / 2, 4, f"VIGIA AI {EDICION}  ·  Generado en el equipo, sin conexión")
         # cell (no text) para que fpdf2 sustituya {nb} por el total de paginas
         self.cell(ANCHO_UTIL / 2, 4, f"CONFIDENCIAL   ·   Página {self.page_no()} de {{nb}}", align="R")
 
@@ -120,7 +120,7 @@ def _portada(pdf, sesion, incidentes):
     pdf.set_char_spacing(3)
     pdf.text(MARGEN, 31, "VIGIA AI")
     pdf.set_char_spacing(0)
-    pdf.rotulo("Informe de incidentes y evidencias", MARGEN, 39, ACENTO, 8.5)
+    pdf.rotulo(f"{EDICION}  ·  Informe de incidentes y evidencias", MARGEN, 39, ACENTO, 8.5)
     pdf.fuente("Texto", 7.5, "", (165, 176, 192))
     pdf.text(MARGEN, 55, "Procesado 100% en local con IA en GPU  ·  Ninguna imagen ha salido del equipo")
     for i, (txt, tam, col) in enumerate(((pdf.ref, 9, BLANCO), (fecha_larga(inicio), 8, (165, 176, 192)))):

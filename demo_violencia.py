@@ -23,6 +23,7 @@ import numpy as np
 # 0 nariz, 1-2 ojos, 3-4 orejas, 5-6 hombros, 7-8 codos, 9-10 munecas,
 # 11-12 caderas, 13-14 rodillas, 15-16 tobillos
 # Listas (no tuplas): k[MUNECAS] da las filas de las dos munecas; con una tupla NumPy indexaria otra dimension.
+EDICION = "Mano de Hierro"  # segunda version: umbrales estrictos (deteccion antes y con menos margen)
 NARIZ = 0
 MUNECAS = [9, 10]
 HOMBROS, CADERAS, RODILLAS, TOBILLOS = [5, 6], [11, 12], [13, 14], [15, 16]
@@ -104,6 +105,15 @@ def tipo_arma(nombre):
     return "arma de fuego" if nombre in FUEGO else "arma blanca"
 
 
+def _misma_arma(a, b):
+    """Dos detecciones (x1, y1, x2, y2, nombre) son la misma arma: misma familia y en el mismo sitio
+    (centros a menos de un ancho de caja en horizontal y un alto en vertical). Dos objetos distintos en
+    lados opuestos no se confirman."""
+    ancho, alto = max(a[2] - a[0], b[2] - b[0]), max(a[3] - a[1], b[3] - b[1])
+    return (tipo_arma(a[4]) == tipo_arma(b[4]) and abs(a[0] + a[2] - b[0] - b[2]) / 2 <= ancho
+            and abs(a[1] + a[3] - b[1] - b[3]) / 2 <= alto)
+
+
 def _se_solapan(a, b):
     """True si dos cajas (x1, y1, x2, y2) se solapan."""
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
@@ -133,7 +143,7 @@ class ViolenceAnalyzer:
     temporal (p. ej. sobre el dataset RWF-2000) y usar esto solo como pre-filtro.
     """
 
-    def __init__(self, speed_thr=2.5, window=10, min_hits=3, hold_s=2.0, merodeo_s=30.0, aglomeracion=5):
+    def __init__(self, speed_thr=2.5, window=10, min_hits=3, hold_s=2.0, merodeo_s=20.0, aglomeracion=4):
         self.speed_thr = speed_thr  # velocidad de muneca en "alturas de cuerpo por segundo"
         self.events = deque(maxlen=window)
         self.min_hits = min_hits
@@ -417,7 +427,7 @@ def exigir_gpu():
 
 
 def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, ancho=1280, alto=720,
-        conf_armas=0.35, merodeo_s=30.0, aglomeracion=5, informe=True):
+        conf_armas=0.30, merodeo_s=20.0, aglomeracion=4, informe=True):
     """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) y .sonidos(), o None.
     perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n.
     informe: al salir genera el PDF de incidentes y evidencias en informes/."""
@@ -443,7 +453,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p
     vram_total = torch.cuda.get_device_properties(0).total_memory / 2**30
     print(f"GPU {gpu} | perfil {pf['nombre']} ({pf['equipo']}) | prioridad alta: {'si' if prioridad else 'no'}")
-    # Sin cargador (p. ej. en un restaurante): modo ahorro automatico para mantener 30 FPS y alargar la bateria.
+    # Sin cargador: modo ahorro automatico para mantener 30 FPS y alargar la bateria.
     nivel = perfiles.bateria()
     det_cada = perfiles.det_cada(pf, nivel)  # armas 1 de cada N fotogramas: libera GPU para la pose
     if nivel is not None:
@@ -510,7 +520,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
            "res": f"{cam.resolucion[0]}x{cam.resolucion[1]}", "personas": 0, "amenaza": 0.0,
            "perfil": pf["nombre"], "modelo": modelo, "bateria": nivel}
     cuenta, t_fps, n = 0, time.perf_counter(), 0
-    win = "VIGIA AI - Vigilancia autonoma con IA local"
+    win = f"VIGIA AI {EDICION} - Vigilancia autonoma con IA local"
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(win, cam.resolucion[0], cam.resolucion[1])
     cv2.setMouseCallback(win, zona)
@@ -529,8 +539,9 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
             if i_frame % det_cada == 0:
                 dr = det.predict(frame, **opts_det)[0]
                 nuevas = [(*b, det.names[int(c)]) for b, c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls)]
-                # Solo cuenta un arma vista en dos pasadas seguidas: un falso positivo de un fotograma no alerta.
-                armas = [a for a in nuevas if tipo_arma(a[4]) in {tipo_arma(b[4]) for b in previas}]
+                # Solo cuenta un arma vista en dos pasadas seguidas EN EL MISMO SITIO: un falso positivo de un
+                # fotograma no alerta. Por eso Mano de Hierro puede bajar la confianza minima a 0.30.
+                armas = [a for a in nuevas if any(_misma_arma(a, b) for b in previas)]
                 previas = nuevas
             i_frame += 1
             persons = []

@@ -1,10 +1,27 @@
-# VIGIA AI — Demo de vigilancia autónoma con IA local
+# VIGIA AI Mano de Hierro — Vigilancia autónoma con IA local
 
 Prueba de concepto del sistema de percepción para **vigilancia con IA que se ejecuta 100% en local (edge)**: sin nube, sin conexión y con latencia de milisegundos.
 
 Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **YOLOv8s** y **OpenCV** para detectar **patrones de violencia**, **armas de fuego y armas blancas**, **intrusión en una zona restringida**, **merodeo**, **aglomeración** y **personas corriendo**, mientras **YAMNet** escucha el micrófono: **disparos, gritos, alarmas, rotura de cristales, golpes** y voz. Al cerrar genera un **informe PDF de incidentes con las capturas de evidencia**.
 
 **Toda la IA corre solo en GPU NVIDIA (CUDA)**: esqueleto, detector de armas y YAMNet, a **1280×720 y 30 FPS estables**. Si no hay GPU, el programa se detiene con un aviso en vez de ir lento en CPU. En la CPU solo queda lo que no es IA: leer la cámara y el micrófono, dibujar el HUD y emparejar IDs del tracker.
+
+## Mano de Hierro (versión 2)
+
+Segunda versión, con umbrales más estrictos: **detecta antes y no deja pasar nada, pero solo acusa con pruebas.** Bajar sin más todos los umbrales llenaría el informe de falsas alarmas y podría señalar a la persona equivocada (*Persona 3 hizo X*); por eso lo que se adelanta son los avisos y la búsqueda, y las alertas siguen exigiendo confirmación.
+
+| Parámetro | Versión 1 | Mano de Hierro | Efecto |
+|-----------|-----------|----------------|--------|
+| Confianza mínima de armas (`--conf-armas`) | 0.35 | **0.30** | Ve armas más pequeñas, lejanas o tapadas |
+| Confirmación de un arma | 2 pasadas seguidas, en cualquier sitio | **2 pasadas seguidas en el mismo sitio** | Compensa la confianza más baja: dos objetos distintos en lados opuestos de la imagen ya no se confirman entre sí |
+| Búsqueda de armas en la laptop (con cargador) | 1 de cada 3 fotogramas (10/s) | **1 de cada 2 (15/s)** | Un arma se confirma entre 0,07 y 0,13 s después de aparecer (antes entre 0,1 y 0,2 s) |
+| Escucha de YAMNet | cada 0,5 s | **cada 0,25 s** | Disparos, gritos, alarmas y roturas se detectan hasta 0,25 s antes (cada análisis sigue mirando el último segundo de audio) |
+| Aviso de merodeo (`--merodeo`) | 30 s | **20 s** | Avisa antes de quien se queda vigilando |
+| Aviso de aglomeración (`--aglomeracion`) | 5 personas | **4 personas** | Avisa antes de un grupo |
+
+Lo que **no** se ha relajado, porque protege la fiabilidad del informe: el golpe sigue necesitando 3 eventos en 10 fotogramas, el impacto confirmado en la cara o un movimiento rápido acompañado de un grito o un sonido de golpe; los puntos del esqueleto siguen necesitando confianza 0,5; el tracker no cambia (un cambio de número atribuiría un hecho a otra persona); y los umbrales de los sonidos que disparan alertas solos (disparo, alarma, rotura) siguen igual. Una revisión independiente con Codex llegó a la misma conclusión.
+
+Si en un lugar concreto salta demasiado, los valores que tienen opción se pueden volver a los de la versión 1: `--conf-armas 0.35 --merodeo 30 --aglomeracion 5`. La cadencia de YAMNet, la del detector de armas y la confirmación en el mismo sitio no tienen opción: son parte de esta versión.
 
 ## Rendimiento medido
 
@@ -26,7 +43,7 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 4. **ByteTrack** en vez de BoT-SORT: con la cámara fija, la compensación de movimiento por flujo óptico solo costaba ~4 ms por fotograma.
 5. **Detector de armas cada 2–4 fotogramas** (según el perfil): la pose va a 30 FPS y las armas a 7–15 FPS, que para objetos sobra.
 6. **Calentamiento** de los modelos y espera a YAMNet antes de abrir la ventana: no hay tirones al arrancar.
-7. **YAMNet en la GPU** desde su propio hilo (~1 ms cada 0,5 s). Un cerrojo (`CERROJO_GPU`) evita que coincida con la grabación de los CUDA Graphs al arrancar.
+7. **YAMNet en la GPU** desde su propio hilo (~1 ms cada 0,25 s). Un cerrojo (`CERROJO_GPU`) evita que coincida con la grabación de los CUDA Graphs al arrancar.
 8. **FPS medidos por segundo completo**, no por fotograma, para que el número del HUD sea estable.
 9. **Fondos de los paneles reutilizados** (hud.py): la imagen de color de cada panel semitransparente se crea una vez y se guarda; mezclarla cuesta ~0,02 ms. La zona restringida pasó de 2 ms a 0,2 ms.
 10. **Capturas y huellas SHA-256 en hilos**: guardar la evidencia no frena el video; el PDF se genera solo al salir.
@@ -67,7 +84,7 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 | Zona | Qué muestra |
 |------|-------------|
 | Arriba izquierda | Estado: punto verde **SISTEMA NORMAL**, punto ámbar **AVISO** (merodeo, aglomeración, alguien corriendo, grito o golpe sin violencia visible) o punto rojo **ALERTA: VIOLENCIA DETECTADA** / **ALERTA DE SEGURIDAD** (armas, disparo, alarma, rotura, intrusión) con los motivos. Debajo, el **NIVEL DE AMENAZA** (0–100 %, verde → ámbar → rojo) según la densidad de eventos recientes. En alerta, toda la imagen se enmarca en rojo |
-| Arriba centro | **VIGIA AI**, modo **EDGE · 100% LOCAL**, reloj y punto REC parpadeante |
+| Arriba centro | **VIGIA AI**, **MANO DE HIERRO · 100% LOCAL**, reloj y punto REC parpadeante |
 | Arriba derecha | Telemetría: **FPS**, GPU, latencia de inferencia, VRAM, resolución y número de personas |
 | Centro | Retícula fina, estilo cámara de vigilancia |
 | Abajo derecha | **REGISTRO** de eventos con hora: personas nuevas, alertas (rojo) y avisos (ámbar) |
@@ -86,15 +103,15 @@ El esqueleto se dibuja con la lista `ESQUELETO` de `demo_violencia.py`. Las **mu
 4. **Patada**: un tobillo rápido que sube por encima de la rodilla de la otra pierna. Al andar o correr el tobillo no sube tanto.
 5. **Manos arriba** (asalto o rendición): las dos muñecas por encima de la nariz durante **1 segundo** seguido.
 6. **Persona en el suelo** (caída o agresión): el torso, de hombros a caderas, a más de 60° de la vertical durante **1 segundo** seguido.
-7. **Arma de fuego / arma blanca**: el detector la ve en **dos pasadas seguidas** (un falso positivo de un solo fotograma no cuenta).
+7. **Arma de fuego / arma blanca**: el detector la ve en **dos pasadas seguidas y en el mismo sitio** (un falso positivo de un solo fotograma no cuenta).
 8. **Arma en mano**: una muñeca dentro de la caja del arma. Es la señal más fuerte: combina pose y objeto.
 9. **Intrusión en zona restringida**: los pies de una persona (tobillos, o el borde de abajo de su caja si no se ven) dentro de la zona dibujada con el ratón.
 
 **Avisos (ámbar):** no son violencia, pero merecen atención. Se anotan en el registro y en el informe; nunca ponen la pantalla en rojo.
 
-- **Merodeo**: una persona de pie sin salir de un radio pequeño (¾ de su altura) durante `--merodeo` segundos (30 por defecto).
+- **Merodeo**: una persona de pie sin salir de un radio pequeño (¾ de su altura) durante `--merodeo` segundos (20 por defecto).
 - **Persona corriendo**: el centro del cuerpo avanza más de 1,5 alturas por segundo durante ~0,5 s.
-- **Aglomeración**: `--aglomeracion` personas o más a la vez (5 por defecto) durante 1 segundo.
+- **Aglomeración**: `--aglomeracion` personas o más a la vez (4 por defecto) durante 1 segundo.
 
 **Sonidos de peligro (YAMNet):**
 
@@ -125,7 +142,7 @@ Ejemplo sin cámara: `.\.venv\Scripts\python informe.py`. Para no generarlo: `--
 
 **Barra de sonido:** el micrófono se lee en bloques de 50 ms, así que la barra reacciona al instante: habla bajo y se llenan pocos segmentos verdes; habla fuerte y llega a los amarillos; grita o sopla al micro y llega a los rojos. Sube al momento y baja suave. Va de −60 dB (silencio) a 0 dB (saturado).
 
-Cada 0,5 s YAMNet analiza el último segundo de audio. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono, la voz se desactiva y el video sigue funcionando.
+Cada 0,25 s YAMNet analiza el último segundo de audio. Si la probabilidad de las clases de voz (`Speech`, `Conversation`, `Narration, monologue`…) supera `--umbral-voz` (0.3), aparece **"MIC: HABLANDO (xx%)"** en amarillo. Si no, se ve qué sonido domina (`Silence`, `Music`, `Typing`…). Si no hay micrófono, la voz se desactiva y el video sigue funcionando.
 
 ## Arquitectura
 
@@ -196,7 +213,21 @@ La carpeta `.venv` ocupa **~4,5 GB** y casi todo es **PyTorch con CUDA (~4 GB)**
 - `--no-cache-dir` evita que pip guarde además otra copia de las descargas (otros ~3 GB).
 - **No copies ni comprimas el `.venv` para pasarlo a otro PC.** Un entorno virtual guarda rutas de la máquina donde se creó (usuario, versión de Python) y en otro PC no arranca. Además, los archivos de CUDA ya están comprimidos: un ZIP apenas baja de tamaño. Lo correcto es instalar en cada PC con `instalar.bat`.
 - Se midió qué más se podía comprimir y **no compensa**: rmas.pt ya está en FP16; pasar YAMNet a FP16 ahorraría ~7 MB (de ~4,6 GB) perdiendo precisión; recortar DLL de PyTorch ahorraría ~400 MB como mucho con riesgo de romper CUDA. Las capturas del PDF van a resolución completa porque son evidencia.
-- Para borrarlo todo después de la demo, basta con eliminar la carpeta del proyecto.
+- Para borrarlo todo, basta con eliminar la carpeta del proyecto.
+
+## Cómo actualizar a una versión nueva
+
+No hace falta volver a descargar los ~3 GB: la carpeta `.venv` con las librerías se queda como está, y tampoco se tocan las capturas de `alertas/` ni los PDF de `informes/`.
+
+**Si lo descargaste con `git clone`**, en PowerShell dentro de la carpeta del proyecto:
+
+```powershell
+git pull
+```
+
+**Si lo descargaste como ZIP**: descarga el ZIP nuevo desde GitHub (**Code → Download ZIP**), descomprímelo y copia todo su contenido **encima** de la carpeta actual, aceptando *Reemplazar los archivos*.
+
+En los dos casos, termina con **doble clic en `instalar.bat`**. Si el `.venv` ya existe no lo vuelve a crear: solo instala las librerías nuevas (si las hay, uno o dos minutos) y pasa las pruebas. Debe terminar con `OK: todas las pruebas pasaron` y `LISTO`. Hace falta internet solo durante la actualización.
 
 ## Uso
 
@@ -218,7 +249,7 @@ Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `
 |---|---|---|
 | Equipo | Ryzen 5 5600 + RTX 3060 12 GB (170 W) | i7-12700H + RTX 3060 Laptop 6 GB (80–130 W) |
 | Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s con cargador; YOLOv8n sin cargador o si no llega |
-| Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 3 fotogramas (10/s); sin cargador, 1 de cada 4 |
+| Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 2 fotogramas (15/s); sin cargador, 1 de cada 4 |
 | Prioridad alta + sin EcoQoS | sí | sí: evita que Windows mande Python a los núcleos de eficiencia del Intel 12ª gen |
 | Sin cargador | — | modo ahorro automático con YOLOv8n y armas 1 de cada 4 fotogramas; el HUD muestra `BATERIA xx% \| AHORRO` |
 
@@ -242,10 +273,10 @@ Pose y armas miden ~7–9 ms frente a un límite de 16 ms: aunque la laptop fuer
 | `--preparar` | — | Descarga todos los modelos y sale (hazlo con internet) |
 | `--source` | `0` | Índice de la webcam (`0`, `1`…) o ruta a un video (`--source pelea.mp4`) |
 | `--conf` | `0.45` | Confianza mínima de detección de personas |
-| `--conf-armas` | `0.35` | Confianza mínima del detector de armas. Súbela (ej. `0.5`) si confunde objetos (un móvil, una grapadora) con armas; bájala si no ve un arma real |
+| `--conf-armas` | `0.30` | Confianza mínima del detector de armas. Súbela (ej. `0.4`) si confunde objetos (un móvil, una grapadora) con armas; bájala si no ve un arma real |
 | `--speed` | `2.5` | Umbral del golpe. Bájalo (ej. `1.8`) si no salta la alerta; súbelo si salta demasiado |
-| `--merodeo` | `30` | Segundos de pie en el mismo sitio para el aviso de merodeo (pon `10` para enseñarlo en la demo) |
-| `--aglomeracion` | `5` | Personas a la vez para el aviso de aglomeración |
+| `--merodeo` | `20` | Segundos de pie en el mismo sitio para el aviso de merodeo (`10` para comprobarlo rápido) |
+| `--aglomeracion` | `4` | Personas a la vez para el aviso de aglomeración |
 | `--sin-informe` | — | No genera el informe PDF al salir |
 | `--sin-voz` | — | Desactiva el micrófono / YAMNet (y con él disparos, gritos, alarmas y roturas) |
 | `--mic` | predeterminado | Índice del micrófono |
@@ -257,7 +288,7 @@ Teclas y ratón: **arrastra con el ratón** sobre el video para marcar la **zona
 
 Cada incidente guarda una captura con el HUD en `alertas/` (`alerta_…jpg` o `aviso_…jpg`) y entra en el informe PDF.
 
-### Sin cargador (restaurante, sala sin enchufe)
+### Sin cargador (modo batería)
 
 Funciona. Al arrancar se detecta que la laptop va con batería y entra sola en **modo ahorro**:
 
@@ -266,26 +297,26 @@ Funciona. Al arrancar se detecta que la laptop va con batería y entra sola en *
 - En el HUD sale `ENERGIA: BATERIA xx% | AHORRO` en ámbar (en rojo por debajo del 20 %). Es un dato, no un error.
 - Si la desenchufan en plena demo, sigue con YOLOv8s (recargar el modelo congelaría la imagen unos segundos).
 
-Autonomía orientativa con la demo en marcha: 45–90 minutos según la batería del modelo de laptop. Para no quedarte corto:
+Autonomía orientativa con el sistema en marcha: 45–90 minutos según la batería del modelo de laptop. Para no quedarte corto:
 
 1. Lleva la batería al **100 %** antes de salir.
 2. Ensaya en casa **desenchufada**: `.\.venv\Scripts\python main.py --intel` y comprueba que la consola dice `modo ahorro` y que el HUD marca 30 FPS.
-3. Arranca la demo solo cuando vayas a enseñarla y ciérrala (**q**) al terminar.
+3. Arranca el sistema solo cuando se vaya a usar y ciérralo (**q**) al terminar.
 4. En Windows, ajusta el modo de energía a **"Máximo rendimiento"** también para batería (Configuración > Sistema > Energía y batería); si no, Windows recorta la GPU todavía más.
-5. Baja el brillo de la pantalla y desactiva el ahorro de batería de Windows durante la demo.
+5. Baja el brillo de la pantalla y desactiva el ahorro de batería de Windows mientras esté en marcha.
 
-### Checklist del día de la demo (laptop)
+### Lista de comprobación antes de usarlo (laptop)
 
 1. Enchufada si hay enchufe (usa YOLOv8s); si no, batería al 100 % (modo ahorro, ver arriba). Modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
 2. Cierra juegos, OBS, Discord y navegadores pesados.
-3. Haz `--preparar` en casa con internet; en la reunión no hace falta.
+3. Haz `--preparar` antes, con internet; después funciona sin conexión.
 4. Permisos de cámara y micrófono para Python (ver "Problemas comunes").
 5. Ensayo: `.\.venv\Scripts\python main.py --intel`. En consola debe verse `prioridad alta: si`, `Modelo YOLOv8s`, `CUDA Graph: activo` y `Fuente: 1280x720 @ 30 FPS`.
 6. Si ves tirones: `.\.venv\Scripts\python main.py --intel --ligero`.
 
-### Cómo hacer la demo delante de los inversores
+### Prueba guiada de funciones
 
-1. `.\.venv\Scripts\python main.py --intel` (o `--ryzen`) y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~8 ms). Señala **EDGE · 100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
+1. `.\.venv\Scripts\python main.py --intel` (o `--ryzen`) y pulsa **f** para pantalla completa: apareces con tu esqueleto, **SISTEMA NORMAL**, **30 FPS** y la latencia de inferencia (~8 ms). **100% LOCAL**: todo corre en la propia máquina, sin enviar imágenes a la nube.
 2. Habla bajo y luego fuerte: la barra de sonido sube de verde a amarillo/rojo y aparece **HABLANDO xx%**. Calla: muestra `Silence`.
 3. Date un manotazo rápido en la cara (sin hacerte daño): tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: VIOLENCIA DETECTADA — golpe en la cara**. Si no salta, el golpe fue lento: repítelo más rápido o arranca con `--speed 1.8`.
 4. Lanza unos puñetazos rápidos al aire: **golpe rapido**. Una patada alta: **patada**.
@@ -339,13 +370,13 @@ Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras
 .\.venv\Scripts\python main.py --test
 ```
 
-## Limitaciones (importante para la presentación)
+## Limitaciones
 
 - **No es un modelo de violencia entrenado.** YOLOv8s no trae una clase "violencia"; aquí se infiere con reglas sobre la pose y las armas. Sirve como demo y como pre-filtro, no como sistema de seguridad en producción.
 - Puede dar falsos positivos (bailar, aplaudir rápido, llevarse la mano a la cara muy rápido) y falsos negativos (golpes fuera de cámara, oclusiones).
 - **El detector de armas es de vocabulario abierto, no entrenado con armas reales en cámaras de seguridad.** Funciona mejor con el arma bien visible y cerca; puede confundir objetos oscuros y alargados (móvil, mando, grapadora) y fallar con armas pequeñas o tapadas por la mano. Ajusta `--conf-armas` en el ensayo. Para producción: entrenar con un dataset de armas (pistolas y cuchillos en CCTV).
 - YAMNet dice *si* hay voz, no *qué* se dice ni *quién* habla.
-- **Sonidos:** YAMNet es un clasificador general. Un portazo, una palmada fuerte o un globo pueden sonar a disparo, y una sirena que pasa por la calle cuenta como alarma (en un casino de policía, cuidado con las sirenas de fuera). Ensaya en la sala y, si hace falta, sube el umbral de esa categoría en `SONIDOS` (`deteccion_voz.py`).
+- **Sonidos:** YAMNet es un clasificador general. Un portazo, una palmada fuerte o un globo pueden sonar a disparo, y una sirena que pasa por la calle cuenta como alarma (cuidado en salas que dan a la calle). Prueba en el lugar de instalación y, si hace falta, sube el umbral de esa categoría en `SONIDOS` (`deteccion_voz.py`).
 - **Numeración de personas:** el tracker no reconoce caras. Si alguien sale de la imagen (o queda tapado más de ~1 s) y vuelve, recibe un número nuevo (Persona 1 vuelve como Persona 4). El informe dice qué número hizo qué; quién es esa persona lo confirma un humano con la captura.
 - **Merodeo** solo cuenta a personas de pie con las piernas visibles; con la cámara de la laptop a la altura de la mesa, ponte lo bastante lejos para que se vea el cuerpo entero.
 - **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints).

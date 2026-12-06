@@ -12,8 +12,9 @@ import sys
 
 PERFILES = {
     "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB", "det_cada": 2},
-    # GPU de laptop ~25-35 % mas lenta: las armas se buscan 1 de cada 3 fotogramas (10 veces por segundo).
-    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 3},
+    # Mano de Hierro: tambien la laptop busca armas 1 de cada 2 fotogramas (15 veces por segundo); con
+    # cargador le sobra margen (pose + armas ~9 ms de 33). Sin cargador baja a DET_CADA_BATERIA.
+    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 2},
 }
 NORMAL, LIGERO = "yolov8s-pose.pt", "yolov8n-pose.pt"  # pesos de pose (se descargan con --preparar)
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,

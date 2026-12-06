@@ -2,7 +2,7 @@
 
 YAMNet clasifica audio en 521 clases (AudioSet). Aqui se usa para saber si alguien habla.
 Ademas mide el volumen (dBFS) para la barra de sonido del HUD.
-Corre en la GPU desde un hilo aparte para no frenar el video (~1 ms cada 0.5 s).
+Corre en la GPU desde un hilo aparte para no frenar el video (~1 ms cada 0.25 s).
 
 YAMNet esta portado a PyTorch (clase Yamnet) con los pesos oficiales exportados a yamnet.npz: da los
 mismos resultados que el original de TensorFlow sin instalar TensorFlow (~1.5 GB menos).
@@ -16,7 +16,7 @@ import numpy as np
 SR = 16000  # YAMNet espera audio mono a 16 kHz
 N_YAMNET = 15600  # 0.975 s: lo que analiza YAMNet de una vez
 BLOQUE = 800  # 50 ms: la barra de sonido se actualiza 20 veces por segundo
-BLOQUES_POR_YAMNET = 10  # YAMNet cada 0.5 s sobre el ultimo ~1 s de audio
+BLOQUES_POR_YAMNET = 5  # YAMNet cada 0.25 s sobre el ultimo ~1 s de audio (Mano de Hierro: reaccion 2x mas rapida)
 DB_MIN = -60.0  # silencio en la barra
 CAIDA = 0.85  # la barra sube al instante y baja suave (por bloque)
 RUTA_YAMNET = Path(__file__).with_name("yamnet.npz")  # pesos de YAMNet (Apache 2.0), van en el repo
@@ -24,7 +24,7 @@ ESTRIDES = (1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 1)  # las 13 capas separables de
 CLASES_VOZ = {"Speech", "Child speech, kid speaking", "Conversation",
               "Narration, monologue", "Babbling", "Whispering"}
 # Sonidos de peligro: categoria -> (clases de YAMNet, probabilidad minima). "Glass" no se usa: es el
-# tintineo de copas, normal en un restaurante; la rotura es "Shatter" / "Smash, crash" / "Breaking".
+# tintineo de copas, normal en un local con gente; la rotura es "Shatter" / "Smash, crash" / "Breaking".
 SONIDOS = {
     "disparo": ({"Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun", "Explosion"}, 0.35),
     "grito": ({"Screaming", "Shout", "Yell"}, 0.4),
@@ -33,7 +33,7 @@ SONIDOS = {
     "rotura": ({"Shatter", "Smash, crash", "Breaking"}, 0.3),
     "golpe": ({"Slap, smack", "Whack, thwack", "Thump, thud"}, 0.3),
 }
-VIGENCIA_S = 1.5  # un sonido detectado sigue "activo" este tiempo (YAMNet mira cada 0.5 s)
+VIGENCIA_S = 1.5  # un sonido detectado sigue "activo" este tiempo (YAMNet mira cada 0.25 s)
 
 
 def es_voz(scores, nombres, umbral=0.3):

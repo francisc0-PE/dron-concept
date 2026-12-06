@@ -6,7 +6,7 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
-from demo_violencia import ESQUELETO, KP_CONF, MUNECAS, NARIZ, tipo_arma
+from demo_violencia import EDICION, ESQUELETO, KP_CONF, MUNECAS, NARIZ, tipo_arma
 
 # Colores BGR
 ACENTO = (255, 200, 40)  # cian: personas
@@ -157,7 +157,8 @@ def dibujar_hud(img, alert, reasons, tel, voz=None, eventos=(), avisos=()):
 
 def _cabecera(img, f, m):
     """Arriba centro: marca, modo local, punto REC parpadeante y reloj. Devuelve su borde izquierdo."""
-    marca, sub = "VIGIA AI", "EDGE  |  100% LOCAL  |  " + datetime.now().strftime("%H:%M:%S")
+    marca = "VIGIA AI"
+    sub = f"{EDICION.upper()}  |  100% LOCAL  |  " + datetime.now().strftime("%H:%M:%S")
     pw = max(_ancho(marca, 0.62 * f, 2), _ancho(sub, 0.4 * f)) + int(56 * f)
     x0 = (img.shape[1] - pw) // 2
     _panel(img, x0, m, x0 + pw, m + int(50 * f))
