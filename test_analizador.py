@@ -239,7 +239,7 @@ dibujar_hud(np.zeros((720, 1280, 3), np.uint8), True, ["intrusion en zona restri
             "golpe rapido (Persona 1)", "contacto entre personas (Personas 1 y 2)", "grito"], tel)
 # Perfil laptop: nombre largo de GPU y aviso de bateria
 dibujar_hud(np.zeros((720, 1280, 3), np.uint8), False, [],
-            {**tel, "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU", "perfil": "LAPTOP", "modelo": "YOLOv8n", "bateria": 15})
+            {**tel, "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU", "perfil": "LAPTOP", "modelo": "RF-DETR 384", "bateria": 15})
 
 # Perfiles: deteccion por nombre de GPU y llamadas de Windows que no deben romper nada
 import perfiles
@@ -262,12 +262,26 @@ from deteccion_voz import Yamnet
 ref = np.load(Path(__file__).with_name("yamnet.npz"))
 assert np.abs(Yamnet("cuda")(ref["ref_audio"]) - ref["ref_scores"]).max() < 1e-3
 
-# lap.py (sustituto en NumPy del tracker): pareja optima y sin pareja lo que supera el limite
-import lap
+# Seguimiento (ByteTrack de trackers): cada esqueleto sigue pegado a SU caja y conserva su numero entre
+# fotogramas, aunque ByteTrack reordene las detecciones. Un fallo aqui atribuiria un hecho a otra persona.
+from trackers import ByteTrackTracker
 
-x, y = lap.lapjv(np.array([[0.9, 0.1], [0.2, 0.8], [0.95, 0.97]]), cost_limit=0.5, return_cost=False)
-assert x.tolist() == [1, 0, -1] and y.tolist() == [1, 0], (x, y)
-assert lap.lapjv(np.zeros((0, 3)), cost_limit=0.5, return_cost=False)[1].tolist() == [-1, -1, -1]
+from detector import seguir
+
+tr = ByteTrackTracker(lost_track_buffer=30, track_activation_threshold=0.45, high_conf_det_threshold=0.45,
+                      minimum_iou_threshold=0.2)
+ids = {}
+for i in range(6):
+    cajas = [(100 + 5 * i, 100, 200 + 5 * i, 400), (600, 100 - 3 * i, 700, 400 - 3 * i)]  # dos personas que se mueven
+    kp = np.zeros((2, 17, 3))
+    kp[0, :, 0], kp[1, :, 0] = cajas[0][0], cajas[1][0]  # la x de cada esqueleto delata de quien es
+    kp[:, :, 2] = 0.9
+    orden = [1, 0] if i % 2 else [0, 1]  # se entregan en distinto orden cada fotograma
+    for tid, caja, k in seguir(tr, np.array(cajas)[orden], np.array([0.9, 0.8])[orden], kp[orden]):
+        assert k[0, 0] == caja[0], "el esqueleto no corresponde a su caja"
+        assert ids.setdefault(round(float(caja[0]) // 300), tid) == tid, "la persona cambio de numero"
+assert len(ids) == 2 and len(set(ids.values())) == 2
+assert seguir(ByteTrackTracker(), [], [], []) == []  # sin nadie en escena
 
 # Informe PDF: con una captura de evidencia y tambien sin incidentes
 import tempfile
@@ -332,6 +346,7 @@ z(cv2.EVENT_LBUTTONDOWN, 10, 10)
 z(cv2.EVENT_LBUTTONUP, 15, 12)
 assert z.zona == (100, 50, 300, 200)
 
+assert perfiles.RES_NORMAL % 24 == 0 and perfiles.RES_LIGERA % 24 == 0 and perfiles.RES_LIGERA < perfiles.RES_NORMAL
 assert perfiles.det_cada(perfiles.PERFILES["ryzen"], None) == 2
 assert perfiles.det_cada(perfiles.PERFILES["intel"], 50) == perfiles.DET_CADA_BATERIA
 
@@ -345,11 +360,11 @@ if config.RUTA.exists():
     archivo = config.cargar()
     assert {(s, k) for s, t in archivo.items() for k in t} == config.USADAS, "config.toml y el codigo no coinciden"
 # Un valor del archivo manda sobre el de fabrica; tipos, rangos y erratas se rechazan con un mensaje claro
-config.CFG = {"yolo": {"conf_armas": 0.4}, "patrones": {"aglomeracion": 6, "merodeo_s": 15}}
-assert config.ajuste("yolo", "conf_armas", 0.30, 1.0) == 0.4
+config.CFG = {"deteccion": {"conf_armas": 0.4}, "patrones": {"aglomeracion": 6, "merodeo_s": 15}}
+assert config.ajuste("deteccion", "conf_armas", 0.30, 1.0) == 0.4
 assert config.ajuste("patrones", "aglomeracion", 4) == 6
 assert config.ajuste("patrones", "merodeo_s", 20.0) == 15.0  # un entero vale donde se espera decimal
-assert config.ajuste("yolo", "iou", 0.7, 1.0) == 0.7  # si falta en el archivo: el de fabrica
+assert config.ajuste("deteccion", "iou_seguimiento", 0.2, 1.0) == 0.2  # si falta en el archivo: el de fabrica
 for malo, pedido in ((1.5, ("conf_armas", 0.30, 1.0)), ("0.3", ("conf_armas", 0.30, 1.0)), (0, ("conf_armas", 0.30)),
                      (4.5, ("aglomeracion", 4)), (True, ("aglomeracion", 4))):
     config.CFG = {"x": {pedido[0]: malo}}
@@ -358,7 +373,7 @@ for malo, pedido in ((1.5, ("conf_armas", 0.30, 1.0)), ("0.3", ("conf_armas", 0.
         raise AssertionError(f"debio rechazar {malo!r}")
     except SystemExit as e:
         assert "config.toml" in str(e)
-config.CFG = {"yolo": {"conf_arma": 0.4}}  # errata
+config.CFG = {"deteccion": {"conf_arma": 0.4}}  # errata
 try:
     config.revisar()
     raise AssertionError("debio detectar la errata")
@@ -366,7 +381,7 @@ except SystemExit as e:
     assert "conf_arma" in str(e)
 with tempfile.TemporaryDirectory() as d:
     roto = Path(d) / "config.toml"
-    roto.write_text("[yolo]\nconf = \n", encoding="utf-8")
+    roto.write_text("[deteccion]\nconf = \n", encoding="utf-8")
     try:
         config.cargar(roto)
         raise AssertionError("debio detectar el error de escritura")

@@ -19,16 +19,14 @@ env/
 *.mov
 *.mkv
 
-# Pesos de modelos (YOLO se descarga solo con --preparar; armas.pt y yamnet.npz SI van en el repo)
+# Pesos de modelos (RF-DETR se descarga solo con --preparar a ~/.cache/roboflow; yamnet.npz y armas.pth SI van en el repo)
 *.pt
-!armas.pt
+*.pth
+!armas.pth
 *.engine
 *.onnx
 *.torchscript
 *.h5
-
-# Salidas de Ultralytics
-runs/
 
 # IDE / SO
 .vscode/

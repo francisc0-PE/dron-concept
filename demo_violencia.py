@@ -1,7 +1,7 @@
-"""Analisis de video en tiempo real con YOLOv8s + OpenCV, inferencia solo en GPU NVIDIA (CUDA, FP16).
+"""Analisis de video en tiempo real con RF-DETR (Apache 2.0) + OpenCV, inferencia solo en GPU NVIDIA (CUDA, FP16).
 
-- yolov8s-pose.pt: detecta y sigue personas con su esqueleto (17 puntos clave COCO).
-- armas.pt: YOLO-World (vocabulario abierto) con clases de armas de fuego y armas blancas.
+- RF-DETR Keypoint + ByteTrack (detector.py): detecta y sigue personas con su esqueleto (17 puntos COCO).
+- RF-DETR Small (detector.py): armas. Cuchillos con COCO; las de fuego con un modelo propio (armas.pth).
 - ViolenceAnalyzer: patrones sobre la pose, las armas, la zona restringida y los sonidos de YAMNet.
   Alertas: golpes, golpe en la cara, patada, manos arriba, persona en el suelo, arma (en mano), disparo,
   rotura, alarma, intrusion. Avisos: merodeo, persona corriendo, aglomeracion, grito o golpe sin violencia.
@@ -35,19 +35,20 @@ ESQUELETO = [
     (5, 11), (6, 12), (11, 12),
     (11, 13), (13, 15), (12, 14), (14, 16),
 ]
-# Clases del detector de armas (armas.pt). COCO no tiene pistolas: se usa YOLO-World con estas palabras.
+# Clases del detector de armas. COCO solo trae "knife"; un armas.pth propio puede traer el resto.
 FUEGO = ("pistol", "handgun", "rifle", "shotgun", "gun")
 BLANCAS = ("knife", "machete", "dagger")
-KP_CONF = ajuste("yolo", "kp_conf", 0.5, 1.0)  # confianza minima de un punto clave para usarlo
+KP_CONF = ajuste("deteccion", "kp_conf", 0.5, 1.0)  # confianza minima de un punto clave para usarlo
 SOSTENER_S = ajuste("patrones", "sostener_s", 1.0)  # manos arriba / persona en el suelo cuentan si duran al menos esto
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
 RADIO_CARA = ajuste("patrones", "radio_cara", 0.6)  # muneca a menos de 0.6 anchos de hombros (~25 cm) de la nariz = mano en la cara
 CORRER = ajuste("patrones", "correr", 1.5)  # el centro del cuerpo a mas de 1.5 alturas de cuerpo por segundo = corriendo (andar ~0.8)
 QUIETO = ajuste("patrones", "quieto", 0.75)  # moverse menos de 0.75 alturas de cuerpo desde donde empezo = sigue en el mismo sitio
 # Resto de valores ajustables en config.toml (los comentarios de cada uno estan alli)
-CONF_PERSONAS = ajuste("yolo", "conf", 0.45, 1.0)
-CONF_ARMAS = ajuste("yolo", "conf_armas", 0.30, 1.0)
-IOU = ajuste("yolo", "iou", 0.7, 1.0)
+CONF_PERSONAS = ajuste("deteccion", "conf", 0.45, 1.0)
+CONF_ARMAS = ajuste("deteccion", "conf_armas", 0.30, 1.0)
+BUFFER_PERDIDA = ajuste("deteccion", "buffer_perdida", 30)
+IOU_SEGUIMIENTO = ajuste("deteccion", "iou_seguimiento", 0.2, 1.0)
 VELOCIDAD_GOLPE = ajuste("patrones", "velocidad_golpe", 2.5)
 GOLPES_MIN = ajuste("patrones", "golpes_minimos", 3)
 VENTANA = ajuste("patrones", "ventana", 10)
@@ -442,28 +443,23 @@ def exigir_gpu():
 def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=None, ligero=False, ancho=1280,
         alto=720, conf_armas=CONF_ARMAS, merodeo_s=MERODEO_S, aglomeracion=AGLOMERACION, informe=True):
     """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) y .sonidos(), o None.
-    perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n.
+    perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar la resolucion ligera.
     informe: al salir genera el PDF de incidentes y evidencias en informes/."""
     import os
     from datetime import datetime
 
     import torch
-    from ultralytics import YOLO  # import tardio: los tests no necesitan cargar torch
 
     import hud  # import tardio: hud importa constantes de este modulo
     import perfiles
-    from acelerador import acelerar
     from captura import Captura
+    from detector import Armas, Personas  # import tardio: los tests no necesitan cargar torch
 
     gpu = exigir_gpu()
     pf = perfiles.PERFILES[perfil or perfiles.detectar(gpu)]
     prioridad = perfiles.modo_rendimiento()
-    # GPU 0 en FP16: ~2x mas rapido y la mitad de VRAM (cabe de sobra en 6 GB).
-    # ByteTrack en vez de BoT-SORT: la camara esta fija, la compensacion de movimiento solo costaria ~4 ms.
-    opts = {"device": 0, "quantize": 16, "conf": conf, "iou": IOU, "verbose": False}
-    opts_pose = {**opts, "persist": True, "tracker": "bytetrack.yaml"}
-    opts_det = {**opts, "conf": conf_armas}  # YOLO-World puntua mas bajo que un detector cerrado
-    torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p
+    # RF-DETR corre en FP16 con su propio CUDA Graph. ByteTrack basta: la camara esta fija.
+    torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de la entrada
     vram_total = torch.cuda.get_device_properties(0).total_memory / 2**30
     print(f"GPU {gpu} | perfil {pf['nombre']} ({pf['equipo']}) | prioridad alta: {'si' if prioridad else 'no'}")
     # Sin cargador: modo ahorro automatico para mantener 30 FPS y alargar la bateria.
@@ -471,8 +467,8 @@ def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=
     det_cada = perfiles.det_cada(pf, nivel)  # armas 1 de cada N fotogramas: libera GPU para la pose
     if nivel is not None:
         ligero = True
-        print(f"Bateria {nivel}%: modo ahorro (YOLOv8n, armas 1 de cada {det_cada} fotogramas). "
-              "Con cargador se usa YOLOv8s.")
+        print(f"Bateria {nivel}%: modo ahorro (resolucion {perfiles.RES_LIGERA}, armas 1 de cada {det_cada} "
+              f"fotogramas). Con cargador se usa {perfiles.RES_NORMAL}.")
 
     cam = Captura(source, ancho, alto)
     if not cam.ok:
@@ -487,38 +483,34 @@ def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=
         time.sleep(0.1)
     dummy = np.zeros((cam.resolucion[1], cam.resolucion[0], 3), np.uint8)
 
-    def preparar(pesos):
-        """Carga los modelos, los calienta, graba los CUDA Graphs y mide la inferencia real por fotograma.
-        Todo antes de abrir la ventana: la 1a inferencia compila kernels (~1 s) y el grafo necesita
-        el tamano real de entrada."""
-        pose = YOLO(pesos)  # se descarga solo la primera vez
-        det = YOLO(Path(__file__).with_name("armas.pt"))  # va en el repositorio
+    def preparar(resolucion):
+        """Carga los modelos (se descargan solos la primera vez), graba sus CUDA Graphs y mide la inferencia
+        real por fotograma. Todo antes de abrir la ventana: la 1a inferencia compila kernels (~1 s)."""
+        pose = Personas(conf, resolucion, BUFFER_PERDIDA, IOU_SEGUIMIENTO)
+        det = Armas(conf_armas, FUEGO + BLANCAS)
         for _ in range(3):
-            pose.track(dummy, **opts_pose)
-            det.predict(dummy, **opts_det)
-        acelerado = acelerar(pose) and acelerar(det)
-        for _ in range(3):
-            pose.track(dummy, **opts_pose)
-            det.predict(dummy, **opts_det)
+            pose(dummy)
+            det(dummy)
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         for i in range(30):
-            pose.track(dummy, **opts_pose)
+            pose(dummy)
             if i % det_cada == 0:
-                det.predict(dummy, **opts_det)
+                det(dummy)
         torch.cuda.synchronize()
-        return pose, det, acelerado, (time.perf_counter() - t0) / 30 * 1000
+        return pose, det, (time.perf_counter() - t0) / 30 * 1000
 
-    # Red de seguridad: si YOLOv8s no cabe en el presupuesto de 30 FPS en esta maquina, YOLOv8n.
-    pose, det, acelerado, ms = preparar(perfiles.LIGERO if ligero else perfiles.NORMAL)
+    # Red de seguridad: si la resolucion normal no cabe en el presupuesto de 30 FPS en esta maquina, la ligera.
+    pose, det, ms = preparar(perfiles.RES_LIGERA if ligero else perfiles.RES_NORMAL)
     if ms > perfiles.PRESUPUESTO_MS and not ligero:
-        print(f"Inferencia {ms:.1f} ms > {perfiles.PRESUPUESTO_MS:.0f} ms: cambio a YOLOv8n para mantener 30 FPS")
+        print(f"Inferencia {ms:.1f} ms > {perfiles.PRESUPUESTO_MS:.0f} ms: cambio a resolucion "
+              f"{perfiles.RES_LIGERA} para mantener 30 FPS")
         del pose, det
         torch.cuda.empty_cache()
         ligero = True
-        pose, det, acelerado, ms = preparar(perfiles.LIGERO)
-    modelo = "YOLOv8n" if ligero else "YOLOv8s"
-    print(f"Modelo {modelo} | CUDA Graph: {'activo' if acelerado else 'no disponible'} | "
+        pose, det, ms = preparar(perfiles.RES_LIGERA)
+    modelo = f"RF-DETR {perfiles.RES_LIGERA if ligero else perfiles.RES_NORMAL}"
+    print(f"Modelo {modelo} | CUDA Graph: activo | "
           f"inferencia medida {ms:.1f} ms (presupuesto {perfiles.PRESUPUESTO_MS:.0f} ms)")
 
     analyzer = ViolenceAnalyzer(speed_thr=speed, merodeo_s=merodeo_s, aglomeracion=aglomeracion)
@@ -548,19 +540,14 @@ def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=
                 frame = cv2.flip(frame, 1)  # efecto espejo para verte a ti mismo
 
             t0 = time.perf_counter()
-            pr = pose.track(frame, **opts_pose)[0]
+            persons = [(numeros.setdefault(tid, len(numeros) + 1), box, k) for tid, box, k in pose(frame)]
             if i_frame % det_cada == 0:
-                dr = det.predict(frame, **opts_det)[0]
-                nuevas = [(*b, det.names[int(c)]) for b, c in zip(dr.boxes.xyxy.int().tolist(), dr.boxes.cls)]
+                nuevas = det(frame)
                 # Solo cuenta un arma vista en dos pasadas seguidas EN EL MISMO SITIO: un falso positivo de un
                 # fotograma no alerta. Por eso Mano de Hierro puede bajar la confianza minima a 0.30.
                 armas = [a for a in nuevas if any(_misma_arma(a, b) for b in previas)]
                 previas = nuevas
             i_frame += 1
-            persons = []
-            if pr.boxes.id is not None and pr.keypoints is not None:
-                persons = [(numeros.setdefault(tid, len(numeros) + 1), box, k) for tid, box, k in
-                           zip(pr.boxes.id.int().tolist(), pr.boxes.xyxy.cpu().numpy(), pr.keypoints.data.cpu().numpy())]
             tel["inf_ms"] = 0.9 * tel["inf_ms"] + 0.1 * (time.perf_counter() - t0) * 1000
 
             sonidos = voz.sonidos() if voz is not None else {}
@@ -616,7 +603,7 @@ def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=
             ruta = generar_informe(
                 f"informes/informe_{inicio:%Y%m%d_%H%M%S}.pdf",
                 {"inicio": inicio, "fin": datetime.now(), "gpu": gpu, "perfil": f"{pf['nombre']} ({pf['equipo']})",
-                 "modelos": f"{modelo}-pose + YOLO-World" + (" + YAMNet" if voz is not None else ""),
+                 "modelos": f"{modelo} (pose + armas)" + (" + YAMNet" if voz is not None else ""),
                  "fuente": fuente, "personas": len(presencia), "presencia": presencia},
                 lista)
             print(f"Informe de incidentes: {Path(ruta).resolve()}")

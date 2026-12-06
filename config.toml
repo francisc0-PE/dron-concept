@@ -1,4 +1,4 @@
-# VIGIA AI Mano de Hierro - ajustes de los modelos (YOLO para video, YAMNet para audio)
+# VIGIA AI Mano de Hierro - ajustes de los modelos (RF-DETR para video, YAMNet para audio)
 #
 # Cambia un numero, guarda y vuelve a abrir la demo. Los valores de abajo son los de fabrica.
 # - Si una alerta salta de mas (falsas alarmas): sube su umbral.
@@ -7,17 +7,20 @@
 # Las opciones de main.py (por ejemplo --conf-armas 0.35) mandan sobre este archivo.
 # Si borras este archivo se usan los valores de fabrica. Antes de actualizar la demo, guarda una copia.
 
-[yolo]
-conf = 0.45        # confianza minima para detectar una persona (0 a 1)
-conf_armas = 0.30  # confianza minima para un arma (0 a 1). Sube a 0.35-0.40 si confunde moviles u objetos oscuros
-iou = 0.7          # solapamiento a partir del cual dos cajas se toman como el mismo objeto (0 a 1)
-kp_conf = 0.5      # confianza minima de un punto del esqueleto (munecas, nariz...) para usarlo (0 a 1)
+[deteccion]
+conf = 0.45             # confianza minima para detectar una persona (0 a 1). Por debajo de 0.4 RF-DETR mete mucho ruido
+conf_armas = 0.30       # confianza minima para un arma (0 a 1). Sube a 0.35-0.40 si confunde objetos con armas
+kp_conf = 0.5           # confianza minima de un punto del esqueleto (munecas, nariz...) para usarlo (0 a 1)
+buffer_perdida = 30     # fotogramas que se recuerda a una persona que desaparece (30 = 1 s) antes de darle otro numero
+iou_seguimiento = 0.2   # solapamiento minimo entre fotogramas para seguir siendo la misma persona (0 a 1). Mas alto = menos cambios de numero, pero se pierde a quien se mueve rapido
 
 [rendimiento]
 det_cada_escritorio = 2  # PC: buscar armas 1 de cada N fotogramas (1 = todos, mas gasto de GPU)
 det_cada_laptop = 2      # laptop con cargador
 det_cada_bateria = 4     # laptop sin cargador (modo ahorro)
-presupuesto_ms = 16.0    # si la inferencia tarda mas que esto al arrancar, se cambia a YOLOv8n (modelo ligero)
+presupuesto_ms = 25.0    # si la inferencia tarda mas que esto al arrancar, se pasa a la resolucion ligera
+resolucion_normal = 528  # pixeles de entrada de la pose con cargador (multiplo de 24). Mas = ve mejor a lo lejos, pero mas lento
+resolucion_ligera = 384  # pixeles de entrada en bateria o si la maquina no llega a 30 FPS (multiplo de 24)
 
 [patrones]
 velocidad_golpe = 2.5    # velocidad de muneca o tobillo (alturas de cuerpo por segundo) que cuenta como golpe

@@ -4,8 +4,10 @@
 torch==2.14.1+cu126
 torchvision==0.29.1+cu126
 
-# Vision
-ultralytics>=8.4
+# Vision: RF-DETR (Apache 2.0) detecta personas, pose y armas; trackers (Apache 2.0) las sigue entre fotogramas.
+# <2: detector.py usa un atributo interno de rfdetr 1.x (tiene respaldo si cambia, pero arranca mas lento).
+rfdetr>=1.13,<2
+trackers>=2.7
 opencv-python>=4.8
 
 # Audio: microfono. YAMNet corre con PyTorch (pesos en yamnet.npz), sin TensorFlow.

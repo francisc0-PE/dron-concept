@@ -3,9 +3,9 @@
 - ryzen: PC de escritorio (Ryzen 5 5600 + RTX 3060 12 GB, 170 W).
 - intel: laptop (i7-12700H + RTX 3060 Laptop 6 GB, 80-130 W segun el fabricante).
 
-Ambas usan YOLOv8s si les da el tiempo; al arrancar se mide la inferencia real y, si no cabe en el
-presupuesto de un fotograma a 30 FPS, se pasa sola a YOLOv8n (mas ligero). Sin cargador se usa
-YOLOv8n directamente (modo ahorro). La VRAM no limita: la demo usa ~0.3 GB.
+Ambas usan RF-DETR a resolucion normal si les da el tiempo; al arrancar se mide la inferencia real y, si no
+cabe en el presupuesto de un fotograma a 30 FPS, se pasa sola a la resolucion ligera. Sin cargador se usa la
+ligera directamente (modo ahorro). La VRAM no limita: la demo usa ~1 GB.
 """
 import ctypes
 import sys
@@ -20,12 +20,14 @@ PERFILES = {
     "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB",
               "det_cada": ajuste("rendimiento", "det_cada_laptop", 2)},
 }
-NORMAL, LIGERO = "yolov8s-pose.pt", "yolov8n-pose.pt"  # pesos de pose (se descargan con --preparar)
+# Resolucion de entrada de la pose (multiplo de 24). Menos pixeles = menos tiempo, pero mas dificil ver gente lejana.
+RES_NORMAL = ajuste("rendimiento", "resolucion_normal", 528)
+RES_LIGERA = ajuste("rendimiento", "resolucion_ligera", 384)
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
 # el resto queda para HUD (~1 ms), pantalla y margen ante picos.
-PRESUPUESTO_MS = ajuste("rendimiento", "presupuesto_ms", 16.0)
-# En bateria: YOLOv8n y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
-# cargador y el modelo ligero gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
+PRESUPUESTO_MS = ajuste("rendimiento", "presupuesto_ms", 25.0)
+# En bateria: resolucion ligera y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
+# cargador: menos computo = 30 FPS estables, menos calor y mas autonomia.
 DET_CADA_BATERIA = ajuste("rendimiento", "det_cada_bateria", 4)
 
 

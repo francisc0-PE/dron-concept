@@ -103,7 +103,7 @@ class Yamnet:
         """audio: N_YAMNET muestras float32 a 16 kHz. Devuelve la probabilidad de cada clase (521,)."""
         torch = self.torch
         F = torch.nn.functional
-        from acelerador import CERROJO_GPU
+        from detector import CERROJO_GPU
 
         with CERROJO_GPU, torch.inference_mode():
             x = torch.from_numpy(np.asarray(audio, np.float32)).to(self.dispositivo)
@@ -150,7 +150,7 @@ class DetectorVoz:
         try:
             import sounddevice as sd
 
-            from acelerador import CERROJO_GPU
+            from detector import CERROJO_GPU
 
             with CERROJO_GPU:  # la subida de pesos a la GPU tampoco puede coincidir con una grabacion
                 modelo = Yamnet("cuda")

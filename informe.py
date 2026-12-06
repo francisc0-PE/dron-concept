@@ -338,7 +338,7 @@ def generar_informe(ruta, sesion, incidentes):
     pdf.multi_cell(ANCHO_UTIL, 4.4,
                    "Cada captura se guardó en la carpeta alertas/ en el momento del incidente. Su huella SHA-256 "
                    "permite comprobar que la imagen no se ha modificado: el mismo archivo da siempre la misma "
-                   "huella. Las detecciones son automáticas (YOLOv8 pose, YOLO-World y YAMNet ejecutados en la "
+                   "huella. Las detecciones son automáticas (RF-DETR para personas, pose y armas, y YAMNet para el audio, ejecutados en la "
                    "GPU del equipo) y deben ser verificadas por una persona antes de tomar decisiones.")
     os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
     pdf.output(ruta)
@@ -359,5 +359,5 @@ if __name__ == "__main__":  # informe de ejemplo: python informe.py
     presencia = {p: [ahora + timedelta(seconds=5 * p), ahora + timedelta(minutes=3, seconds=p)] for p in (1, 2, 3)}
     print(generar_informe("informes/informe_ejemplo.pdf",
                           {"inicio": ahora, "fin": ahora + timedelta(minutes=4), "gpu": "NVIDIA GeForce RTX 3060",
-                           "perfil": "ESCRITORIO", "modelos": "YOLOv8s-pose + YOLO-World + YAMNet",
+                           "perfil": "ESCRITORIO", "modelos": "RF-DETR 528 (pose + armas) + YAMNet",
                            "fuente": "Cámara 0 (1280x720 @ 30 FPS)", "personas": 3, "presencia": presencia}, incs))

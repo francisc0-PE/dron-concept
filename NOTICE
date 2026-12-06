@@ -1,0 +1,24 @@
+VIGIA AI
+Copyright 2026 VIGIA AI contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Este proyecto usa los siguientes componentes de terceros. Todos permiten uso comercial.
+
+Modelos
+  RF-DETR Keypoint (Preview) y RF-DETR Small  Apache 2.0   Roboflow          github.com/roboflow/rf-detr
+  YAMNet (pesos en yamnet.npz)                Apache 2.0   Google             github.com/tensorflow/models/tree/master/research/audioset/yamnet
+
+Librerias principales
+  rfdetr                 Apache 2.0   Roboflow
+  trackers (ByteTrack)   Apache 2.0   Roboflow
+  supervision            MIT          Roboflow
+  PyTorch, torchvision   BSD-3        Meta
+  OpenCV (opencv-python) Apache 2.0   OpenCV
+  NumPy, SciPy           BSD-3        NumPy / SciPy developers
+  sounddevice            MIT          Matthias Geier
+  fpdf2                  LGPL-3.0     py-pdf. Se instala con pip como libreria independiente y sin modificar,
+                                      que es lo que la LGPL permite en un producto comercial.
+
+El proyecto NO incluye ni usa Ultralytics YOLO ni YOLO-World (AGPL-3.0): sus condiciones exigen publicar
+el codigo del producto que los use o comprar una licencia empresarial.

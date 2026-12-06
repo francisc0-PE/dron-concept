@@ -2,9 +2,11 @@
 
 Prueba de concepto del sistema de percepción para **vigilancia con IA que se ejecuta 100% en local (edge)**: sin nube, sin conexión y con latencia de milisegundos.
 
-Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **YOLOv8s** y **OpenCV** para detectar **patrones de violencia**, **armas de fuego y armas blancas**, **intrusión en una zona restringida**, **merodeo**, **aglomeración** y **personas corriendo**, mientras **YAMNet** escucha el micrófono: **disparos, gritos, alarmas, rotura de cristales, golpes** y voz. Al cerrar genera un **informe PDF de incidentes con las capturas de evidencia**.
+Mini proyecto de demostración: usa la **webcam** y el **micrófono**. Te muestra en pantalla (en modo espejo) y analiza cada fotograma en tiempo real con **RF-DETR** y **OpenCV** para detectar **patrones de violencia**, **armas blancas** (y **armas de fuego** con un modelo propio entrenado), **intrusión en una zona restringida**, **merodeo**, **aglomeración** y **personas corriendo**, mientras **YAMNet** escucha el micrófono: **disparos, gritos, alarmas, rotura de cristales, golpes** y voz. Al cerrar genera un **informe PDF de incidentes con las capturas de evidencia**.
 
 **Toda la IA corre solo en GPU NVIDIA (CUDA)**: esqueleto, detector de armas y YAMNet, a **1280×720 y 30 FPS estables**. Si no hay GPU, el programa se detiene con un aviso en vez de ir lento en CPU. En la CPU solo queda lo que no es IA: leer la cámara y el micrófono, dibujar el HUD y emparejar IDs del tracker.
+
+**Licencia Apache 2.0** (uso comercial libre): todos los modelos y librerías son Apache 2.0, MIT o BSD. Ver la sección "Licencia" y el archivo `NOTICE`.
 
 ## Mano de Hierro (versión 2)
 
@@ -27,20 +29,22 @@ Si en un lugar concreto salta demasiado, cada valor se puede afinar en `config.t
 
 Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking + armas + HUD + YAMNet). Medido en una RTX 3060 de 12 GB con Ryzen 5:
 
-| Métrica | Antes de optimizar | Ahora |
-|---------|-------------------|-------|
-| FPS | 25 (y ~1 FPS con YAMNet cargando) | **30,0** (300 de 300 fotogramas) |
-| Inferencia por fotograma | 26 ms | **~11 ms** (pose + armas) |
-| VRAM usada por la demo | — | **~0,3 GB** (cabe de sobra en 6 GB) |
-| Dibujo del HUD (con personas y zona) | ~4,3 ms | **~1,6 ms** |
-| Fotograma completo en CPU+GPU (sin esperar a la cámara) | 13,2 ms | **~10,3 ms** (máximo teórico ~98 FPS) |
+| Métrica | Valor medido |
+|---------|--------------|
+| FPS | **29,8 – 30,0** (299 de 300 fotogramas) |
+| Inferencia por fotograma | **~22 ms**: pose 18 ms (528 px) + armas 7,6 ms cada 2 fotogramas |
+| VRAM usada por la demo | **~0,4 GB** (cabe de sobra en 6 GB) |
+| Dibujo del HUD (con personas y zona) | ~1,6 ms |
+| Arranque hasta el primer fotograma | ~21 s (carga de RF-DETR y grabación de sus CUDA Graphs) |
+
+RF-DETR tiene licencia Apache 2.0 (YOLOv8 es AGPL) pero es más pesado: pose y armas cuestan ~22 ms frente a ~9 ms. En el PC de escritorio el margen es justo, y la laptop o el modo batería usan una resolución menor (ver "Perfiles de hardware").
 
 ### Cómo se consigue (arquitectura de tiempo real)
 
 1. **Captura en un hilo propio** (`captura.py`): la cámara se lee a 720p/30 FPS en MJPG sin esperar a la IA, y la IA siempre procesa el fotograma más reciente, sin cola ni lag acumulado.
-2. **CUDA Graphs** (`acelerador.py`): con una imagen por fotograma, PyTorch está limitado por la CPU, porque lanza cientos de kernels pequeños y la GPU espera (~14 ms frente a ~2,5 ms de cómputo real). La red se graba una vez como grafo CUDA y se reproduce en una sola llamada: un modelo YOLOv8s baja de 11,8 a 4,4 ms. Sin dependencias extra; los resultados son idénticos.
+2. **CUDA Graphs** (`detector.py`): con una imagen por fotograma, PyTorch está limitado por la CPU, porque lanza cientos de kernels pequeños y la GPU espera. La red de RF-DETR se graba una vez como grafo CUDA y se reproduce en una sola llamada: la pose baja de ~29 a ~20 ms. Sin dependencias extra; los resultados son idénticos. El modo `cudagraph` de la propia librería da lo mismo pero tarda ~30 s en crearse en cada arranque; el grafo propio, ~1 s.
 3. **FP16** en la GPU y `cudnn.benchmark` para el tamaño fijo de 720p.
-4. **ByteTrack** en vez de BoT-SORT: con la cámara fija, la compensación de movimiento por flujo óptico solo costaba ~4 ms por fotograma.
+4. **ByteTrack** (paquete `trackers`, Apache 2.0): con la cámara fija no hace falta compensar el movimiento de la cámara. Cada esqueleto viaja dentro de las detecciones del tracker, así que sigue pegado a su caja aunque el tracker reordene (lo comprueba `--test`).
 5. **Detector de armas cada 2–4 fotogramas** (según el perfil): la pose va a 30 FPS y las armas a 7–15 FPS, que para objetos sobra.
 6. **Calentamiento** de los modelos y espera a YAMNet antes de abrir la ventana: no hay tirones al arrancar.
 7. **YAMNet en la GPU** desde su propio hilo (~1 ms cada 0,25 s). Un cerrojo (`CERROJO_GPU`) evita que coincida con la grabación de los CUDA Graphs al arrancar.
@@ -52,8 +56,8 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 
 | Capa | Modelo / técnica | Dónde corre | Qué aporta |
 |------|------------------|-------------|------------|
-| Personas + esqueleto | `yolov8s-pose.pt` + tracker ByteTrack | GPU (FP16) | Detecta a cada persona, le asigna un ID y obtiene 17 puntos clave |
-| Armas de fuego y blancas | `armas.pt`: **YOLO-World** (vocabulario abierto)** | GPU (FP16) | Detecta pistola, revólver, rifle, escopeta, cuchillo, machete y daga |
+| Personas + esqueleto | **RF-DETR Keypoint** (17 puntos COCO) + tracker ByteTrack | GPU (FP16) | Detecta a cada persona, le asigna un ID y obtiene 17 puntos clave |
+| Armas | **RF-DETR Small** | GPU (FP16) | De fábrica (COCO) detecta **cuchillos**. Las armas de fuego necesitan un modelo entrenado, `armas.pth` (ver "Armas de fuego") |
 | Patrones | `ViolenceAnalyzer` | — (reglas ligeras) | Combina pose, armas, zona y audio en los patrones de abajo: **alerta** (rojo) o **aviso** (ámbar) |
 | Audio | **YAMNet** (Google), portado a PyTorch* | GPU, en un hilo aparte | Clasifica el audio del micrófono (521 clases): voz, disparos, gritos, alarmas, rotura, golpes |
 | HUD | OpenCV (`hud.py`) | — | Interfaz de operador: estado, nivel de amenaza, telemetría, audio, zona y registro de eventos |
@@ -62,13 +66,11 @@ Video 1280×720 a 30 FPS durante 10 s, con el pipeline completo (pose + tracking
 
 \* YAMNet se publica para TensorFlow, que ocupaba 1,5 GB solo para este modelo. Sus pesos oficiales están exportados a `yamnet.npz` (15 MB, va en el repo) y la red está reescrita en PyTorch (`deteccion_voz.py`, clase `Yamnet`). Da los mismos resultados que el original (diferencia máxima 0,0000004; lo comprueba `--test`). En la GPU la diferencia sube a ~0,0003 por la precisión TF32, invisible en la demo. YAMNet es de Google con licencia Apache 2.0.
 
-\*\* COCO, el dataset de YOLOv8, no tiene pistolas. **YOLO-World** (`yolov8s-worldv2`, de Ultralytics) detecta objetos a partir de palabras: se le dieron las clases `pistol, handgun, rifle, shotgun, gun` (arma de fuego) y `knife, machete, dagger` (arma blanca) y se guardó en `armas.pt` (25 MB, va en el repo, no necesita internet ni el modelo de texto). Para cambiar las clases:
+### Armas de fuego: hace falta entrenar un modelo
 
-```powershell
-.\.venv\Scripts\python -c "from ultralytics import YOLO; m = YOLO('yolov8s-worldv2.pt'); m.set_classes(['pistol', 'handgun', 'rifle', 'shotgun', 'gun', 'knife', 'machete', 'dagger']); m.save('armas.pt')"
-```
+COCO, el dataset con el que viene preentrenado RF-DETR, solo tiene la clase `knife`: **con el modelo de fábrica la demo detecta cuchillos, pero no pistolas, rifles ni escopetas.** El detector anterior (YOLO-World) reconocía armas de fuego por su nombre, pero es de Ultralytics (AGPL-3.0) y no se puede usar con una licencia Apache 2.0.
 
-Si cambias los nombres, actualiza también `FUEGO` y `BLANCAS` en `demo_violencia.py`.
+Para detectar armas de fuego hay que entrenar RF-DETR Small con imágenes de pistolas, revólveres, rifles y escopetas (guía de entrenamiento en github.com/roboflow/rf-detr) y guardar el resultado como `armas.pth` junto a `detector.py`: si existe, la demo lo usa en lugar del modelo COCO. Sus nombres de clase deben coincidir con `FUEGO` y `BLANCAS` en `demo_violencia.py`. Antes de usar un conjunto de imágenes, comprueba que su licencia permita uso comercial (CC BY 4.0, CC0 o similar; evita las NC).
 
 ### Esqueleto (puntos clave COCO)
 
@@ -152,18 +154,18 @@ main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plan
 ├── demo_violencia.py    # bucle de tiempo real: pose + armas en GPU, patrones, Incidentes (registro + evidencias), EditorZona
 ├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
-├── acelerador.py        # CUDA Graphs para YOLOv8 (inferencia ~3x más rápida, sin dependencias)
+├── detector.py          # RF-DETR (personas con pose, armas) en CUDA Graph + seguimiento ByteTrack
 ├── hud.py               # interfaz de operador (estado, amenaza, telemetría, audio, zona, registro)
 ├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch): voz y sonidos de peligro
 ├── informe.py           # informe PDF de incidentes y evidencias (fpdf2)
 └── test_analizador.py   # pruebas (patrones, armas, audio, zona, HUD, YAMNet, incidentes, informe) sin cámara
-config.toml          # umbrales de YOLO y YAMNet para afinar a mano
-armas.pt             # detector de armas YOLO-World (25 MB, AGPL-3.0 de Ultralytics)
+config.toml          # umbrales de RF-DETR y YAMNet para afinar a mano
+armas.pth            # (opcional) RF-DETR Small entrenado con armas de fuego; sin él solo se ven cuchillos
 yamnet.npz           # pesos de YAMNet (15 MB, Apache 2.0)
-lap.py               # sustituto en NumPy de la librería lap del tracker (ver "Problemas comunes")
+LICENSE / NOTICE     # Apache 2.0 y atribución de los componentes de terceros
 instalar.bat         # instalación de un clic en un PC nuevo
-requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV, sounddevice, fpdf2)
-.gitignore           # excluye .venv, pesos .pt de YOLO, videos, cachés, alertas/ e informes/
+requirements.txt     # dependencias (PyTorch con CUDA 12.6, RF-DETR, trackers, OpenCV, sounddevice, fpdf2)
+.gitignore           # excluye .venv, pesos .pt/.pth (salvo armas.pth), videos, cachés, alertas/ e informes/
 .gitattributes       # instalar.bat con saltos de línea de Windows
 ```
 
@@ -177,9 +179,9 @@ requirements.txt     # dependencias (PyTorch con CUDA 12.6, Ultralytics, OpenCV,
 
 ## Instalación en un PC nuevo (por ejemplo, la laptop)
 
-Lo que se baja de GitHub es solo el código (~16 MB). Las librerías (PyTorch con CUDA, YOLO, OpenCV…) **no** van en el repositorio: se descargan e instalan en una carpeta `.venv` dentro del proyecto. Para eso sirve `pip install -r requirements.txt`.
+Lo que se baja de GitHub es solo el código (~16 MB). Las librerías (PyTorch con CUDA, RF-DETR, OpenCV…) **no** van en el repositorio: se descargan e instalan en una carpeta `.venv` dentro del proyecto. Para eso sirve `pip install -r requirements.txt`.
 
-**Opción fácil:** descarga el proyecto (botón verde **Code → Download ZIP** en GitHub y descomprímelo, o con `git clone`) y haz **doble clic en `instalar.bat`**. Crea el `.venv`, instala todo, descarga los modelos de YOLO y ejecuta las pruebas. Al final debe decir `OK: todas las pruebas pasaron`, el nombre de la GPU y `LISTO`.
+**Opción fácil:** descarga el proyecto (botón verde **Code → Download ZIP** en GitHub y descomprímelo, o con `git clone`) y haz **doble clic en `instalar.bat`**. Crea el `.venv`, instala todo, descarga los modelos de RF-DETR y ejecuta las pruebas. Al final debe decir `OK: todas las pruebas pasaron`, el nombre de la GPU y `LISTO`.
 
 **Opción manual** (lo mismo, paso a paso, en PowerShell dentro de la carpeta del proyecto):
 
@@ -249,12 +251,12 @@ Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `
 
 ## Ajustes a mano (`config.toml`)
 
-Todos los umbrales de YOLO (video) y YAMNet (audio) están en **`config.toml`**, en la carpeta del proyecto. Se abre con el Bloc de notas; cada valor lleva al lado qué hace y en qué rango se mueve. Cambia el número, guarda y vuelve a abrir la demo.
+Todos los umbrales de RF-DETR (video) y YAMNet (audio) están en **`config.toml`**, en la carpeta del proyecto. Se abre con el Bloc de notas; cada valor lleva al lado qué hace y en qué rango se mueve. Cambia el número, guarda y vuelve a abrir la demo.
 
 | Sección | Qué se ajusta |
 |---|---|
-| `[yolo]` | Confianza mínima para personas (`conf`) y armas (`conf_armas`), solapamiento de cajas (`iou`) y confianza de los puntos del esqueleto (`kp_conf`) |
-| `[rendimiento]` | Cada cuántos fotogramas se buscan armas en el PC, la laptop y en batería, y el tiempo máximo antes de pasar a YOLOv8n |
+| `[deteccion]` | Confianza mínima para personas (`conf`) y armas (`conf_armas`), confianza de los puntos del esqueleto (`kp_conf`) y seguimiento de personas (`buffer_perdida`, `iou_seguimiento`) |
+| `[rendimiento]` | Cada cuántos fotogramas se buscan armas en el PC, la laptop y en batería, las dos resoluciones de RF-DETR y el tiempo máximo antes de pasar a la ligera |
 | `[patrones]` | Velocidad que cuenta como golpe, golpes necesarios, duración de la alerta, mano en la cara, correr, merodeo y aglomeración |
 | `[yamnet]` | Umbral de voz, cada cuánto analiza YAMNet y cuánto dura un sonido detectado |
 | `[sonidos]` | Probabilidad mínima de disparo, grito, alarma, rotura y golpe |
@@ -271,28 +273,27 @@ La regla general: **si algo salta de más, sube su umbral; si no salta cuando de
 | | `--ryzen` (PC de escritorio) | `--intel` (laptop) |
 |---|---|---|
 | Equipo | Ryzen 5 5600 + RTX 3060 12 GB (170 W) | i7-12700H + RTX 3060 Laptop 6 GB (80–130 W) |
-| Modelo | YOLOv8s (YOLOv8n si no llega) | YOLOv8s con cargador; YOLOv8n sin cargador o si no llega |
+| Resolución de RF-DETR | 528 px (384 si no llega) | 528 px con cargador; 384 px sin cargador o si no llega |
 | Detector de armas | 1 de cada 2 fotogramas (15/s) | 1 de cada 2 fotogramas (15/s); sin cargador, 1 de cada 4 |
 | Prioridad alta + sin EcoQoS | sí | sí: evita que Windows mande Python a los núcleos de eficiencia del Intel 12ª gen |
-| Sin cargador | — | modo ahorro automático con YOLOv8n y armas 1 de cada 4 fotogramas; el HUD muestra `BATERIA xx% \| AHORRO` |
+| Sin cargador | — | modo ahorro automático con 384 px y armas 1 de cada 4 fotogramas; el HUD muestra `BATERIA xx% \| AHORRO` |
 
-**Red de seguridad automática:** al arrancar, después de cargar YAMNet, se mide la inferencia real en esa máquina. Si pasa de **16 ms por fotograma** (la mitad del presupuesto de 33 ms a 30 FPS), cambia sola al modelo ligero **YOLOv8n** y lo dice en la consola. El HUD muestra siempre el perfil y el modelo activos. Con `--ligero` se fuerza YOLOv8n desde el principio. La VRAM no es el límite: la demo usa ~0,3 GB.
+**Red de seguridad automática:** al arrancar, después de cargar YAMNet, se mide la inferencia real en esa máquina. Si pasa de **25 ms por fotograma** (`presupuesto_ms` en `config.toml`), baja sola a la resolución ligera (384 px) y lo dice en la consola. El HUD muestra siempre el perfil y el modelo activos. Con `--ligero` se fuerza la resolución ligera desde el principio. La VRAM no es el límite: la demo usa ~0,4 GB.
 
 Resultados en la RTX 3060 de 12 GB (video 720p30 de 10 s, YAMNet activo):
 
-| Comando | Modelo | Calibración | FPS | Fotogramas |
-|---------|--------|-------------|-----|------------|
-| `--ryzen` | YOLOv8s + armas | 8,7 ms | 30,0 | 300/300 |
-| `--intel` | YOLOv8s + armas | 6,5 ms | 30,0 | 300/300 |
-| `--intel` sin cargador (simulado) | YOLOv8n + armas | 6,0 ms | 30,0 | 300/300 |
-| Máquina lenta simulada | cambia sola a YOLOv8n | — | 30,0 | 300/300 |
+| Comando | Resolución | Calibración | FPS | Fotogramas |
+|---------|------------|-------------|-----|------------|
+| `--ryzen` | 528 | 22,1 ms | 29,8 | 299/300 |
+| `--intel` (con cargador) | 528 | 21,1 ms | 29,7 | 296/300 |
+| `--intel` sin cargador (simulado) | 384 | 15,9 ms | 30,0 | 300/300 |
 
-Pose y armas miden ~7–9 ms frente a un límite de 16 ms: aunque la laptop fuera más del doble de lenta, seguiría usando YOLOv8s.
+Las pruebas se hicieron en el PC de escritorio: el perfil `--intel` solo cambia los ajustes, la GPU es la misma. **La laptop real (RTX 3060 Laptop, 6 GB) no se ha medido.** Su GPU es más lenta, así que lo esperable es que baje sola a 384 px también con cargador; lo decide la calibración al arrancar.
 
 | Opción | Por defecto | Descripción |
 |--------|-------------|-------------|
 | `--ryzen` / `--intel` | automático | Perfil de la máquina (ver arriba) |
-| `--ligero` | — | Fuerza el modelo ligero YOLOv8n |
+| `--ligero` | — | Fuerza la resolución ligera de RF-DETR (384 px) |
 | `--preparar` | — | Descarga todos los modelos y sale (hazlo con internet) |
 | `--source` | `0` | Índice de la webcam (`0`, `1`…) o ruta a un video (`--source pelea.mp4`) |
 | `--conf` | `0.45` | Confianza mínima de detección de personas |
@@ -316,9 +317,9 @@ Cada incidente guarda una captura con el HUD en `alertas/` (`alerta_…jpg` o `a
 Funciona. Al arrancar se detecta que la laptop va con batería y entra sola en **modo ahorro**:
 
 - Busca armas 1 de cada 4 fotogramas (7,5 veces por segundo).
-- Usa **YOLOv8n** en vez de YOLOv8s: un tercio del cómputo. Sin cargador la GPU de la laptop baja mucho su potencia; así se mantienen los 30 FPS, se calienta menos, hace menos ruido y la batería dura más.
+- Usa la resolución ligera (384 px) en vez de 528 px. Sin cargador la GPU de la laptop baja mucho su potencia; así se mantienen los 30 FPS, se calienta menos, hace menos ruido y la batería dura más.
 - En el HUD sale `ENERGIA: BATERIA xx% | AHORRO` en ámbar (en rojo por debajo del 20 %). Es un dato, no un error.
-- Si la desenchufan en plena demo, sigue con YOLOv8s (recargar el modelo congelaría la imagen unos segundos).
+- Si la desenchufan en plena demo, sigue con la resolución que tenía (recargar el modelo congelaría la imagen unos segundos).
 
 Autonomía orientativa con el sistema en marcha: 45–90 minutos según la batería del modelo de laptop. Para no quedarte corto:
 
@@ -330,11 +331,11 @@ Autonomía orientativa con el sistema en marcha: 45–90 minutos según la bater
 
 ### Lista de comprobación antes de usarlo (laptop)
 
-1. Enchufada si hay enchufe (usa YOLOv8s); si no, batería al 100 % (modo ahorro, ver arriba). Modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
+1. Enchufada si hay enchufe (usa 528 px si le da el tiempo); si no, batería al 100 % (modo ahorro, ver arriba). Modo de energía "Máximo rendimiento" (o el modo Turbo/Performance del fabricante).
 2. Cierra juegos, OBS, Discord y navegadores pesados.
 3. Haz `--preparar` antes, con internet; después funciona sin conexión.
 4. Permisos de cámara y micrófono para Python (ver "Problemas comunes").
-5. Ensayo: `.\.venv\Scripts\python main.py --intel`. En consola debe verse `prioridad alta: si`, `Modelo YOLOv8s`, `CUDA Graph: activo` y `Fuente: 1280x720 @ 30 FPS`.
+5. Ensayo: `.\.venv\Scripts\python main.py --intel`. En consola debe verse `prioridad alta: si`, `Modelo RF-DETR 528` (o 384), `CUDA Graph: activo` y `Fuente: 1280x720 @ 30 FPS`.
 6. Si ves tirones: `.\.venv\Scripts\python main.py --intel --ligero`.
 
 ### Prueba guiada de funciones
@@ -344,9 +345,9 @@ Autonomía orientativa con el sistema en marcha: 45–90 minutos según la bater
 3. Date un manotazo rápido en la cara (sin hacerte daño): tu esqueleto se pone rojo, la imagen se enmarca en rojo y aparece **ALERTA: VIOLENCIA DETECTADA — golpe en la cara**. Si no salta, el golpe fue lento: repítelo más rápido o arranca con `--speed 1.8`.
 4. Lanza unos puñetazos rápidos al aire: **golpe rapido**. Una patada alta: **patada**.
 5. Levanta las dos manos por encima de la cabeza y aguanta 1 segundo: **manos arriba**.
-6. Muestra una pistola de juguete o un cuchillo de cocina: caja roja **ARMA DE FUEGO** o ámbar **ARMA BLANCA**. Cógela con la mano: **arma de fuego en mano**.
+6. Muestra un cuchillo de cocina: caja ámbar **ARMA BLANCA**. Cógelo con la mano: **arma blanca en mano**. Una pistola solo se detecta con un `armas.pth` entrenado (ver "Armas de fuego").
 7. **Zona restringida**: arrastra con el ratón un rectángulo sobre el suelo a un lado. Camina hasta él: **ALERTA DE SEGURIDAD — intrusión en zona restringida**. Pulsa **z** para borrarla.
-8. **Sonidos**: pon en el móvil (cerca del micro) un disparo, una sirena o un cristal rompiéndose: **disparo**, **alarma sonando**, **rotura de cristales**. Con la pistola de juguete en la mano y el disparo: **arma de fuego + disparo**. Un grito solo da un **AVISO** ámbar; un grito con un puñetazo al aire, alerta al momento.
+8. **Sonidos**: pon en el móvil (cerca del micro) un disparo, una sirena o un cristal rompiéndose: **disparo**, **alarma sonando**, **rotura de cristales**. Con un cuchillo en la mano y el disparo: **arma blanca + disparo**. Un grito solo da un **AVISO** ámbar; un grito con un puñetazo al aire, alerta al momento.
 9. **Merodeo**: arranca con `--merodeo 10` y quédate quieto de pie (cuerpo entero en cámara) 10 segundos: aviso ámbar **merodeo (Persona n)**. Cruza la imagen corriendo: **persona corriendo**.
 10. Enseña el **REGISTRO** (abajo derecha), pulsa **q** y se abre el **informe PDF** con todos los incidentes, sus capturas y su huella SHA-256.
 11. Para una escena de dos personas, una caída o una aglomeración, usa un video: `--source pelea.mp4`.
@@ -383,8 +384,6 @@ Alternativa: instala Python desde [python.org](https://www.python.org/downloads/
 
 Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras: prueba `--source 1` y `--mic N` (ver `--listar-mics`).
 
-**`DLL load failed while importing _lapjv: An Application Control policy has blocked this file`**: es el **Control inteligente de aplicaciones** de Windows 11 (Smart App Control), que bloquea DLL poco conocidas. Ya está resuelto: `lap.py` sustituye a esa librería con NumPy puro y `requirements.txt` ya no la instala. No hace falta desactivar esa protección. Si aparece un bloqueo parecido con otro archivo, cópialo tal cual y revísalo antes de tocar la configuración de seguridad.
-
 **`No se detecta GPU NVIDIA con CUDA`**: actualiza el driver y comprueba que `pip list` muestra `torch 2.14.1+cu126` (no `+cpu`).
 
 ## Pruebas
@@ -395,11 +394,24 @@ Otras causas: otra app usando la cámara (OBS, Teams, Zoom…) o varias cámaras
 
 ## Limitaciones
 
-- **No es un modelo de violencia entrenado.** YOLOv8s no trae una clase "violencia"; aquí se infiere con reglas sobre la pose y las armas. Sirve como demo y como pre-filtro, no como sistema de seguridad en producción.
+- **No es un modelo de violencia entrenado.** RF-DETR no trae una clase "violencia"; aquí se infiere con reglas sobre la pose y las armas. Sirve como demo y como pre-filtro, no como sistema de seguridad en producción.
 - Puede dar falsos positivos (bailar, aplaudir rápido, llevarse la mano a la cara muy rápido) y falsos negativos (golpes fuera de cámara, oclusiones).
-- **El detector de armas es de vocabulario abierto, no entrenado con armas reales en cámaras de seguridad.** Funciona mejor con el arma bien visible y cerca; puede confundir objetos oscuros y alargados (móvil, mando, grapadora) y fallar con armas pequeñas o tapadas por la mano. Ajusta `--conf-armas` en el ensayo. Para producción: entrenar con un dataset de armas (pistolas y cuchillos en CCTV).
+- **El detector de armas de fuego no está entrenado todavía.** De fábrica solo ve cuchillos (clase `knife` de COCO), con la fiabilidad de un detector general: funciona mejor con el cuchillo bien visible y cerca, y puede fallar con objetos pequeños o tapados por la mano. Ajusta `--conf-armas` en el ensayo. Para producción: entrenar RF-DETR Small con imágenes de pistolas, rifles y cuchillos en cámaras de seguridad (ver "Armas de fuego").
 - YAMNet dice *si* hay voz, no *qué* se dice ni *quién* habla.
 - **Sonidos:** YAMNet es un clasificador general. Un portazo, una palmada fuerte o un globo pueden sonar a disparo, y una sirena que pasa por la calle cuenta como alarma (cuidado en salas que dan a la calle). Prueba en el lugar de instalación y, si hace falta, sube el umbral de esa categoría en `SONIDOS` (`deteccion_voz.py`).
 - **Numeración de personas:** el tracker no reconoce caras. Si alguien sale de la imagen (o queda tapado más de ~1 s) y vuelve, recibe un número nuevo (Persona 1 vuelve como Persona 4). El informe dice qué número hizo qué; quién es esa persona lo confirma un humano con la captura.
 - **Merodeo** solo cuenta a personas de pie con las piernas visibles; con la cámara de la laptop a la altura de la mesa, ponte lo bastante lejos para que se vea el cuerpo entero.
 - **Siguiente paso natural:** entrenar un clasificador temporal de acciones (por ejemplo sobre el dataset RWF-2000 o con secuencias de keypoints).
+
+
+## Licencia
+
+Este proyecto se distribuye con la **licencia Apache 2.0** (archivo `LICENSE`): se puede usar, modificar y vender gratis, también en productos comerciales. Los componentes de terceros también permiten uso comercial; la lista completa está en `NOTICE`.
+
+A tener en cuenta:
+
+- **No añadas Ultralytics YOLO ni YOLO-World**: son AGPL-3.0 y obligan a publicar el código o a comprar una licencia empresarial.
+- Los modelos RF-DETR **Nano, Small, Medium, Large, Seg y Keypoint** son Apache 2.0. Atto, Femto, Pico, XL y 2XL (`rfdetr[plus]`) tienen otra licencia (PML 1.0): no los uses aquí.
+- **fpdf2** (informe PDF) es LGPL-3.0: se puede usar en un producto comercial instalada con pip y sin modificar.
+- Los pesos que entrenes (`armas.pth`) heredan las condiciones de las imágenes de entrenamiento: comprueba que permitan uso comercial.
+- El historial de Git conserva el `armas.pt` anterior (AGPL-3.0). Si el repositorio se va a distribuir con esta licencia, conviene reescribir el historial o publicar un repositorio nuevo.

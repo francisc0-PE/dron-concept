@@ -1,4 +1,4 @@
-"""Ajustes a mano de YOLO y YAMNet: lee config.toml (en esta misma carpeta).
+"""Ajustes a mano de RF-DETR y YAMNet: lee config.toml (en esta misma carpeta).
 
 Cada modulo pide sus valores con ajuste(seccion, clave, valor_de_fabrica). Si config.toml no existe o no
 trae una clave, se usa el valor de fabrica. Las opciones de main.py (--conf-armas, ...) mandan sobre el archivo.
