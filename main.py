@@ -11,6 +11,7 @@ f pantalla completa, q salir. Al salir se abre el informe PDF de incidentes (car
     python main.py --intel --ligero forzar el modelo ligero YOLOv8n
     python main.py --preparar       descargar todos los modelos (hacerlo con internet antes de la demo)
     python main.py --conf-armas 0.4 menos sensible a armas (si confunde objetos con armas; por defecto 0.30)
+    Todos los umbrales de YOLO y YAMNet se pueden afinar en config.toml; estas opciones mandan sobre el.
     python main.py --merodeo 10     avisar de merodeo a los 10 s (por defecto 20)
     python main.py --aglomeracion 3 avisar con 3 personas a la vez (por defecto 4)
     python main.py --sin-informe    no generar el PDF al salir
@@ -48,18 +49,18 @@ def main():
     ap.add_argument("--preparar", action="store_true",
                     help="descargar los modelos de video (YOLOv8s, YOLOv8n) y salir; YAMNet ya viene en el repo")
     ap.add_argument("--source", default="0", help="indice de webcam (0, 1, ...) o ruta a un video")
-    ap.add_argument("--conf", type=float, default=0.45, help="confianza minima de deteccion")
-    ap.add_argument("--speed", type=float, default=2.5,
-                    help="umbral de velocidad de muneca (alturas de cuerpo/seg); bajalo si no salta")
-    ap.add_argument("--conf-armas", type=float, default=0.30,
-                    help="confianza minima del detector de armas; subela si confunde objetos con armas")
-    ap.add_argument("--merodeo", type=float, default=20.0,
-                    help="segundos de pie en el mismo sitio para avisar de merodeo (10 para comprobarlo rapido)")
-    ap.add_argument("--aglomeracion", type=int, default=4, help="personas a la vez para avisar de aglomeracion")
+    ap.add_argument("--conf", type=float, help="confianza minima de deteccion de personas (por defecto: config.toml)")
+    ap.add_argument("--speed", type=float,
+                    help="umbral de velocidad de muneca (alturas de cuerpo/seg); bajalo si no salta (por defecto: config.toml)")
+    ap.add_argument("--conf-armas", type=float,
+                    help="confianza minima del detector de armas; subela si confunde objetos con armas (por defecto: config.toml)")
+    ap.add_argument("--merodeo", type=float,
+                    help="segundos de pie en el mismo sitio para avisar de merodeo (por defecto: config.toml)")
+    ap.add_argument("--aglomeracion", type=int, help="personas a la vez para avisar de aglomeracion (por defecto: config.toml)")
     ap.add_argument("--sin-informe", action="store_true", help="no generar el informe PDF al salir")
     ap.add_argument("--sin-voz", action="store_true", help="no usar el microfono")
     ap.add_argument("--mic", type=int, default=None, help="indice del microfono (ver --listar-mics)")
-    ap.add_argument("--umbral-voz", type=float, default=0.3, help="probabilidad minima para decir que hablas")
+    ap.add_argument("--umbral-voz", type=float, help="probabilidad minima para decir que hablas (por defecto: config.toml)")
     ap.add_argument("--listar-mics", action="store_true", help="mostrar los microfonos disponibles y salir")
     ap.add_argument("--test", action="store_true", help="ejecutar las pruebas y salir")
     args = ap.parse_args()
@@ -81,13 +82,19 @@ def main():
         print(sd.query_devices())
         return
 
+    import config
+    import perfiles  # noqa: F401  (importado para que config.revisar() conozca todos los ajustes)
     from demo_violencia import run
-    from deteccion_voz import DetectorVoz
+    from deteccion_voz import UMBRAL_VOZ, DetectorVoz
 
-    voz = None if args.sin_voz else DetectorVoz(args.mic, args.umbral_voz).start()
+    config.revisar()
+    # Las opciones escritas en la linea de comandos mandan; las demas salen de config.toml.
+    opciones = {"conf": args.conf, "speed": args.speed, "conf_armas": args.conf_armas, "merodeo_s": args.merodeo,
+                "aglomeracion": args.aglomeracion}
+    voz = None if args.sin_voz else DetectorVoz(args.mic, args.umbral_voz or UMBRAL_VOZ).start()
     try:
-        run(args.source, args.conf, args.speed, voz, perfil=args.perfil, ligero=args.ligero, conf_armas=args.conf_armas,
-            merodeo_s=args.merodeo, aglomeracion=args.aglomeracion, informe=not args.sin_informe)
+        run(args.source, voz=voz, perfil=args.perfil, ligero=args.ligero, informe=not args.sin_informe,
+            **{k: v for k, v in opciones.items() if v is not None})
     except KeyboardInterrupt:  # Ctrl+C: run() ya genero el informe al salir; sin traza de error
         print("Demo interrumpida.")
     finally:

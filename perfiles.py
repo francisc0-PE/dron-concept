@@ -10,19 +10,23 @@ YOLOv8n directamente (modo ahorro). La VRAM no limita: la demo usa ~0.3 GB.
 import ctypes
 import sys
 
+from config import ajuste
+
 PERFILES = {
-    "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB", "det_cada": 2},
+    "ryzen": {"nombre": "ESCRITORIO", "equipo": "Ryzen 5 5600 + RTX 3060 12 GB",
+              "det_cada": ajuste("rendimiento", "det_cada_escritorio", 2)},
     # Mano de Hierro: tambien la laptop busca armas 1 de cada 2 fotogramas (15 veces por segundo); con
     # cargador le sobra margen (pose + armas ~9 ms de 33). Sin cargador baja a DET_CADA_BATERIA.
-    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB", "det_cada": 2},
+    "intel": {"nombre": "LAPTOP", "equipo": "i7-12700H + RTX 3060 Laptop 6 GB",
+              "det_cada": ajuste("rendimiento", "det_cada_laptop", 2)},
 }
 NORMAL, LIGERO = "yolov8s-pose.pt", "yolov8n-pose.pt"  # pesos de pose (se descargan con --preparar)
 # Inferencia maxima por fotograma (medida al arrancar). De los 33 ms de un fotograma a 30 FPS,
 # el resto queda para HUD (~1 ms), pantalla y margen ante picos.
-PRESUPUESTO_MS = 16.0
+PRESUPUESTO_MS = ajuste("rendimiento", "presupuesto_ms", 16.0)
 # En bateria: YOLOv8n y armas 1 de cada 4 fotogramas. La GPU de laptop baja mucho su potencia sin
 # cargador y el modelo ligero gasta ~1/3 del computo: 30 FPS estables, menos calor y mas autonomia.
-DET_CADA_BATERIA = 4
+DET_CADA_BATERIA = ajuste("rendimiento", "det_cada_bateria", 4)
 
 
 def det_cada(perfil, nivel_bateria):

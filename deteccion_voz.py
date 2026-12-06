@@ -13,10 +13,12 @@ from pathlib import Path
 
 import numpy as np
 
+from config import ajuste
+
 SR = 16000  # YAMNet espera audio mono a 16 kHz
 N_YAMNET = 15600  # 0.975 s: lo que analiza YAMNet de una vez
 BLOQUE = 800  # 50 ms: la barra de sonido se actualiza 20 veces por segundo
-BLOQUES_POR_YAMNET = 5  # YAMNet cada 0.25 s sobre el ultimo ~1 s de audio (Mano de Hierro: reaccion 2x mas rapida)
+BLOQUES_POR_YAMNET = ajuste("yamnet", "bloques_por_analisis", 5)  # YAMNet cada 0.25 s sobre el ultimo ~1 s de audio (Mano de Hierro: reaccion 2x mas rapida)
 DB_MIN = -60.0  # silencio en la barra
 CAIDA = 0.85  # la barra sube al instante y baja suave (por bloque)
 RUTA_YAMNET = Path(__file__).with_name("yamnet.npz")  # pesos de YAMNet (Apache 2.0), van en el repo
@@ -26,14 +28,15 @@ CLASES_VOZ = {"Speech", "Child speech, kid speaking", "Conversation",
 # Sonidos de peligro: categoria -> (clases de YAMNet, probabilidad minima). "Glass" no se usa: es el
 # tintineo de copas, normal en un local con gente; la rotura es "Shatter" / "Smash, crash" / "Breaking".
 SONIDOS = {
-    "disparo": ({"Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun", "Explosion"}, 0.35),
-    "grito": ({"Screaming", "Shout", "Yell"}, 0.4),
+    "disparo": ({"Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun", "Explosion"}, ajuste("sonidos", "disparo", 0.35, 1.0)),
+    "grito": ({"Screaming", "Shout", "Yell"}, ajuste("sonidos", "grito", 0.4, 1.0)),
     "alarma": ({"Alarm", "Siren", "Civil defense siren", "Fire alarm", "Smoke detector, smoke alarm", "Car alarm",
-                "Police car (siren)", "Ambulance (siren)", "Fire engine, fire truck (siren)"}, 0.4),
-    "rotura": ({"Shatter", "Smash, crash", "Breaking"}, 0.3),
-    "golpe": ({"Slap, smack", "Whack, thwack", "Thump, thud"}, 0.3),
+                "Police car (siren)", "Ambulance (siren)", "Fire engine, fire truck (siren)"}, ajuste("sonidos", "alarma", 0.4, 1.0)),
+    "rotura": ({"Shatter", "Smash, crash", "Breaking"}, ajuste("sonidos", "rotura", 0.3, 1.0)),
+    "golpe": ({"Slap, smack", "Whack, thwack", "Thump, thud"}, ajuste("sonidos", "golpe", 0.3, 1.0)),
 }
-VIGENCIA_S = 1.5  # un sonido detectado sigue "activo" este tiempo (YAMNet mira cada 0.25 s)
+UMBRAL_VOZ = ajuste("yamnet", "umbral_voz", 0.3, 1.0)  # probabilidad minima para decir que alguien habla
+VIGENCIA_S = ajuste("yamnet", "vigencia_s", 1.5)  # un sonido detectado sigue "activo" este tiempo (YAMNet mira cada 0.25 s)
 
 
 def es_voz(scores, nombres, umbral=0.3):
@@ -114,7 +117,7 @@ class Yamnet:
 
 
 class DetectorVoz:
-    def __init__(self, mic=None, umbral=0.3):
+    def __init__(self, mic=None, umbral=UMBRAL_VOZ):
         self.mic = mic  # indice del microfono (None = el predeterminado de Windows)
         self.umbral = umbral
         self._lock = threading.Lock()

@@ -21,7 +21,7 @@ Segunda versión, con umbrales más estrictos: **detecta antes y no deja pasar n
 
 Lo que **no** se ha relajado, porque protege la fiabilidad del informe: el golpe sigue necesitando 3 eventos en 10 fotogramas, el impacto confirmado en la cara o un movimiento rápido acompañado de un grito o un sonido de golpe; los puntos del esqueleto siguen necesitando confianza 0,5; el tracker no cambia (un cambio de número atribuiría un hecho a otra persona); y los umbrales de los sonidos que disparan alertas solos (disparo, alarma, rotura) siguen igual. Una revisión independiente con Codex llegó a la misma conclusión.
 
-Si en un lugar concreto salta demasiado, los valores que tienen opción se pueden volver a los de la versión 1: `--conf-armas 0.35 --merodeo 30 --aglomeracion 5`. La cadencia de YAMNet, la del detector de armas y la confirmación en el mismo sitio no tienen opción: son parte de esta versión.
+Si en un lugar concreto salta demasiado, cada valor se puede afinar en `config.toml` (ver "Ajustes a mano") o, para una sola sesión, con su opción: `--conf-armas 0.35 --merodeo 30 --aglomeracion 5` vuelve a los valores de la versión 1. La confirmación del arma en el mismo sitio es parte de esta versión y no se desactiva.
 
 ## Rendimiento medido
 
@@ -148,6 +148,7 @@ Cada 0,25 s YAMNet analiza el último segundo de audio. Si la probabilidad de la
 
 ```
 main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plano y lanza el video
+├── config.py            # lee config.toml (valores de fábrica si falta) y rechaza valores mal escritos
 ├── demo_violencia.py    # bucle de tiempo real: pose + armas en GPU, patrones, Incidentes (registro + evidencias), EditorZona
 ├── perfiles.py          # perfiles --ryzen / --intel, calibración, prioridad alta y aviso de batería
 ├── captura.py           # cámara 720p/30 FPS en un hilo propio (siempre el fotograma más reciente)
@@ -156,6 +157,7 @@ main.py              # ORQUESTADOR: lee opciones, arranca la voz en segundo plan
 ├── deteccion_voz.py     # audio: micrófono + nivel en dB + YAMNet (PyTorch): voz y sonidos de peligro
 ├── informe.py           # informe PDF de incidentes y evidencias (fpdf2)
 └── test_analizador.py   # pruebas (patrones, armas, audio, zona, HUD, YAMNet, incidentes, informe) sin cámara
+config.toml          # umbrales de YOLO y YAMNet para afinar a mano
 armas.pt             # detector de armas YOLO-World (25 MB, AGPL-3.0 de Ultralytics)
 yamnet.npz           # pesos de YAMNet (15 MB, Apache 2.0)
 lap.py               # sustituto en NumPy de la librería lap del tracker (ver "Problemas comunes")
@@ -229,6 +231,8 @@ git pull
 
 En los dos casos, termina con **doble clic en `instalar.bat`**. Si el `.venv` ya existe no lo vuelve a crear: solo instala las librerías nuevas (si las hay, uno o dos minutos) y pasa las pruebas. Debe terminar con `OK: todas las pruebas pasaron` y `LISTO`. Hace falta internet solo durante la actualización.
 
+**Si afinaste `config.toml`**, guarda una copia antes de actualizar: el ZIP lo sobrescribe con los valores de fábrica, y `git pull` se detiene si la versión nueva también lo cambia (en ese caso ejecuta `git checkout config.toml`, luego `git pull`, y vuelve a poner tus valores).
+
 ## Uso
 
 Ejecútalo desde **Windows Terminal / PowerShell normal** (ver "Problemas comunes") con el perfil de cada máquina:
@@ -242,6 +246,25 @@ Ejecútalo desde **Windows Terminal / PowerShell normal** (ver "Problemas comune
 ```
 
 Sin flag, el perfil se elige solo: si la GPU se llama "… Laptop GPU", se usa `--intel`.
+
+## Ajustes a mano (`config.toml`)
+
+Todos los umbrales de YOLO (video) y YAMNet (audio) están en **`config.toml`**, en la carpeta del proyecto. Se abre con el Bloc de notas; cada valor lleva al lado qué hace y en qué rango se mueve. Cambia el número, guarda y vuelve a abrir la demo.
+
+| Sección | Qué se ajusta |
+|---|---|
+| `[yolo]` | Confianza mínima para personas (`conf`) y armas (`conf_armas`), solapamiento de cajas (`iou`) y confianza de los puntos del esqueleto (`kp_conf`) |
+| `[rendimiento]` | Cada cuántos fotogramas se buscan armas en el PC, la laptop y en batería, y el tiempo máximo antes de pasar a YOLOv8n |
+| `[patrones]` | Velocidad que cuenta como golpe, golpes necesarios, duración de la alerta, mano en la cara, correr, merodeo y aglomeración |
+| `[yamnet]` | Umbral de voz, cada cuánto analiza YAMNet y cuánto dura un sonido detectado |
+| `[sonidos]` | Probabilidad mínima de disparo, grito, alarma, rotura y golpe |
+
+La regla general: **si algo salta de más, sube su umbral; si no salta cuando debería, bájalo**. Cambia un valor cada vez y pruébalo, así sabes qué efecto tuvo.
+
+- Las opciones de la línea de comandos mandan sobre el archivo: `--conf-armas 0.35` usa 0,35 aunque `config.toml` diga otra cosa.
+- Si un valor está mal escrito (una clave con errata, un texto donde va un número, una probabilidad mayor que 1), la demo no arranca y dice exactamente qué línea revisar. Así un error no deja el valor de fábrica sin avisar.
+- Si borras `config.toml`, se usan los valores de fábrica.
+- Las pruebas (`--test`) usan siempre los valores de fábrica, así que siguen pasando aunque afines el archivo; solo fallan si `config.toml` tiene un error de escritura o le falta o sobra alguna clave.
 
 ## Perfiles de hardware
 

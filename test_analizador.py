@@ -1,6 +1,10 @@
 """Self-test de la heuristica (no necesita webcam ni modelos). Ejecutar: python test_analizador.py"""
 import numpy as np
 
+import config
+
+config.CFG = {}  # las pruebas usan los valores de fabrica, no los que el usuario afine en config.toml
+
 from demo_violencia import ViolenceAnalyzer
 from deteccion_voz import es_voz, nivel_audio, sonidos_peligro
 from hud import dibujar_armas, dibujar_hud, dibujar_personas, dibujar_zona
@@ -330,5 +334,45 @@ assert z.zona == (100, 50, 300, 200)
 
 assert perfiles.det_cada(perfiles.PERFILES["ryzen"], None) == 2
 assert perfiles.det_cada(perfiles.PERFILES["intel"], 50) == perfiles.DET_CADA_BATERIA
+
+# config.toml: el archivo que viene en el repo trae exactamente los ajustes que pide el codigo
+import tempfile
+from pathlib import Path
+
+import deteccion_voz  # noqa: F401  (registra sus ajustes)
+
+if config.RUTA.exists():
+    archivo = config.cargar()
+    assert {(s, k) for s, t in archivo.items() for k in t} == config.USADAS, "config.toml y el codigo no coinciden"
+# Un valor del archivo manda sobre el de fabrica; tipos, rangos y erratas se rechazan con un mensaje claro
+config.CFG = {"yolo": {"conf_armas": 0.4}, "patrones": {"aglomeracion": 6, "merodeo_s": 15}}
+assert config.ajuste("yolo", "conf_armas", 0.30, 1.0) == 0.4
+assert config.ajuste("patrones", "aglomeracion", 4) == 6
+assert config.ajuste("patrones", "merodeo_s", 20.0) == 15.0  # un entero vale donde se espera decimal
+assert config.ajuste("yolo", "iou", 0.7, 1.0) == 0.7  # si falta en el archivo: el de fabrica
+for malo, pedido in ((1.5, ("conf_armas", 0.30, 1.0)), ("0.3", ("conf_armas", 0.30, 1.0)), (0, ("conf_armas", 0.30)),
+                     (4.5, ("aglomeracion", 4)), (True, ("aglomeracion", 4))):
+    config.CFG = {"x": {pedido[0]: malo}}
+    try:
+        config.ajuste("x", *pedido)
+        raise AssertionError(f"debio rechazar {malo!r}")
+    except SystemExit as e:
+        assert "config.toml" in str(e)
+config.CFG = {"yolo": {"conf_arma": 0.4}}  # errata
+try:
+    config.revisar()
+    raise AssertionError("debio detectar la errata")
+except SystemExit as e:
+    assert "conf_arma" in str(e)
+with tempfile.TemporaryDirectory() as d:
+    roto = Path(d) / "config.toml"
+    roto.write_text("[yolo]\nconf = \n", encoding="utf-8")
+    try:
+        config.cargar(roto)
+        raise AssertionError("debio detectar el error de escritura")
+    except SystemExit as e:
+        assert "error de escritura" in str(e)
+    assert config.cargar(Path(d) / "no_existe.toml") == {}
+config.CFG = {}
 
 print("OK: todas las pruebas pasaron")

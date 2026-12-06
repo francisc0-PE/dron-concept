@@ -19,6 +19,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from config import ajuste
+
 # Puntos clave COCO:
 # 0 nariz, 1-2 ojos, 3-4 orejas, 5-6 hombros, 7-8 codos, 9-10 munecas,
 # 11-12 caderas, 13-14 rodillas, 15-16 tobillos
@@ -36,12 +38,22 @@ ESQUELETO = [
 # Clases del detector de armas (armas.pt). COCO no tiene pistolas: se usa YOLO-World con estas palabras.
 FUEGO = ("pistol", "handgun", "rifle", "shotgun", "gun")
 BLANCAS = ("knife", "machete", "dagger")
-KP_CONF = 0.5  # confianza minima de un punto clave para usarlo
-SOSTENER_S = 1.0  # manos arriba / persona en el suelo cuentan si duran al menos esto
+KP_CONF = ajuste("yolo", "kp_conf", 0.5, 1.0)  # confianza minima de un punto clave para usarlo
+SOSTENER_S = ajuste("patrones", "sostener_s", 1.0)  # manos arriba / persona en el suelo cuentan si duran al menos esto
 MAX_GAP_S = 0.5  # si una persona desaparece mas que esto, no se mide velocidad
-RADIO_CARA = 0.6  # muneca a menos de 0.6 anchos de hombros (~25 cm) de la nariz = mano en la cara
-CORRER = 1.5  # el centro del cuerpo a mas de 1.5 alturas de cuerpo por segundo = corriendo (andar ~0.8)
-QUIETO = 0.75  # moverse menos de 0.75 alturas de cuerpo desde donde empezo = sigue en el mismo sitio
+RADIO_CARA = ajuste("patrones", "radio_cara", 0.6)  # muneca a menos de 0.6 anchos de hombros (~25 cm) de la nariz = mano en la cara
+CORRER = ajuste("patrones", "correr", 1.5)  # el centro del cuerpo a mas de 1.5 alturas de cuerpo por segundo = corriendo (andar ~0.8)
+QUIETO = ajuste("patrones", "quieto", 0.75)  # moverse menos de 0.75 alturas de cuerpo desde donde empezo = sigue en el mismo sitio
+# Resto de valores ajustables en config.toml (los comentarios de cada uno estan alli)
+CONF_PERSONAS = ajuste("yolo", "conf", 0.45, 1.0)
+CONF_ARMAS = ajuste("yolo", "conf_armas", 0.30, 1.0)
+IOU = ajuste("yolo", "iou", 0.7, 1.0)
+VELOCIDAD_GOLPE = ajuste("patrones", "velocidad_golpe", 2.5)
+GOLPES_MIN = ajuste("patrones", "golpes_minimos", 3)
+VENTANA = ajuste("patrones", "ventana", 10)
+DURACION_ALERTA_S = ajuste("patrones", "duracion_alerta_s", 2.0)
+MERODEO_S = ajuste("patrones", "merodeo_s", 20.0)
+AGLOMERACION = ajuste("patrones", "aglomeracion", 4)
 
 
 def _escala(kpts, height):
@@ -143,7 +155,8 @@ class ViolenceAnalyzer:
     temporal (p. ej. sobre el dataset RWF-2000) y usar esto solo como pre-filtro.
     """
 
-    def __init__(self, speed_thr=2.5, window=10, min_hits=3, hold_s=2.0, merodeo_s=20.0, aglomeracion=4):
+    def __init__(self, speed_thr=VELOCIDAD_GOLPE, window=VENTANA, min_hits=GOLPES_MIN, hold_s=DURACION_ALERTA_S,
+                 merodeo_s=MERODEO_S, aglomeracion=AGLOMERACION):
         self.speed_thr = speed_thr  # velocidad de muneca en "alturas de cuerpo por segundo"
         self.events = deque(maxlen=window)
         self.min_hits = min_hits
@@ -426,8 +439,8 @@ def exigir_gpu():
     return torch.cuda.get_device_name(0)
 
 
-def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, ancho=1280, alto=720,
-        conf_armas=0.30, merodeo_s=20.0, aglomeracion=4, informe=True):
+def run(source="0", conf=CONF_PERSONAS, speed=VELOCIDAD_GOLPE, voz=None, perfil=None, ligero=False, ancho=1280,
+        alto=720, conf_armas=CONF_ARMAS, merodeo_s=MERODEO_S, aglomeracion=AGLOMERACION, informe=True):
     """Bucle principal. voz: objeto con .estado() -> (hablando, etiqueta, prob, nivel) y .sonidos(), o None.
     perfil: "ryzen" | "intel" | None (auto por el nombre de la GPU). ligero: forzar YOLOv8n.
     informe: al salir genera el PDF de incidentes y evidencias en informes/."""
@@ -447,7 +460,7 @@ def run(source="0", conf=0.45, speed=2.5, voz=None, perfil=None, ligero=False, a
     prioridad = perfiles.modo_rendimiento()
     # GPU 0 en FP16: ~2x mas rapido y la mitad de VRAM (cabe de sobra en 6 GB).
     # ByteTrack en vez de BoT-SORT: la camara esta fija, la compensacion de movimiento solo costaria ~4 ms.
-    opts = {"device": 0, "quantize": 16, "conf": conf, "verbose": False}
+    opts = {"device": 0, "quantize": 16, "conf": conf, "iou": IOU, "verbose": False}
     opts_pose = {**opts, "persist": True, "tracker": "bytetrack.yaml"}
     opts_det = {**opts, "conf": conf_armas}  # YOLO-World puntua mas bajo que un detector cerrado
     torch.backends.cudnn.benchmark = True  # elige los kernels mas rapidos para el tamano fijo de 720p

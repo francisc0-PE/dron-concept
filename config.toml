@@ -1,0 +1,45 @@
+# VIGIA AI Mano de Hierro - ajustes de los modelos (YOLO para video, YAMNet para audio)
+#
+# Cambia un numero, guarda y vuelve a abrir la demo. Los valores de abajo son los de fabrica.
+# - Si una alerta salta de mas (falsas alarmas): sube su umbral.
+# - Si no salta cuando deberia: bajalo.
+# Cambia un valor cada vez y pruebalo: asi sabes que efecto tuvo.
+# Las opciones de main.py (por ejemplo --conf-armas 0.35) mandan sobre este archivo.
+# Si borras este archivo se usan los valores de fabrica. Antes de actualizar la demo, guarda una copia.
+
+[yolo]
+conf = 0.45        # confianza minima para detectar una persona (0 a 1)
+conf_armas = 0.30  # confianza minima para un arma (0 a 1). Sube a 0.35-0.40 si confunde moviles u objetos oscuros
+iou = 0.7          # solapamiento a partir del cual dos cajas se toman como el mismo objeto (0 a 1)
+kp_conf = 0.5      # confianza minima de un punto del esqueleto (munecas, nariz...) para usarlo (0 a 1)
+
+[rendimiento]
+det_cada_escritorio = 2  # PC: buscar armas 1 de cada N fotogramas (1 = todos, mas gasto de GPU)
+det_cada_laptop = 2      # laptop con cargador
+det_cada_bateria = 4     # laptop sin cargador (modo ahorro)
+presupuesto_ms = 16.0    # si la inferencia tarda mas que esto al arrancar, se cambia a YOLOv8n (modelo ligero)
+
+[patrones]
+velocidad_golpe = 2.5    # velocidad de muneca o tobillo (alturas de cuerpo por segundo) que cuenta como golpe
+golpes_minimos = 3       # movimientos rapidos necesarios dentro de la ventana para alertar de golpes
+ventana = 10             # fotogramas que se miran para contar esos golpes (10 = 1/3 s a 30 FPS)
+duracion_alerta_s = 2.0  # segundos que la alerta sigue en rojo despues del ultimo golpe
+sostener_s = 1.0         # manos arriba / persona en el suelo cuentan si duran al menos esto
+radio_cara = 0.6         # muneca a menos de esto (en anchos de hombros) de la nariz = mano en la cara
+correr = 1.5             # alturas de cuerpo por segundo a partir de las que alguien corre (andar ~0.8)
+quieto = 0.75            # moverse menos que esto (alturas de cuerpo) = sigue en el mismo sitio
+merodeo_s = 20.0         # segundos de pie en el mismo sitio para avisar de merodeo
+aglomeracion = 4         # personas a la vez para avisar de aglomeracion
+
+[yamnet]
+umbral_voz = 0.3         # probabilidad minima para decir que alguien habla (0 a 1)
+bloques_por_analisis = 5 # YAMNet analiza cada N bloques de 50 ms (5 = cada 0,25 s)
+vigencia_s = 1.5         # segundos que un sonido detectado sigue contando para las alertas
+
+[sonidos]
+# Probabilidad minima (0 a 1) para dar por oido cada sonido de peligro.
+disparo = 0.35
+grito = 0.4
+alarma = 0.4
+rotura = 0.3
+golpe = 0.3
